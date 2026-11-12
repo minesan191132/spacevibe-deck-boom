@@ -21,7 +21,7 @@ export const RELEASE_SWITCHES = Object.freeze({
   /** The flush stage replaces the card panes: breadcrumb bar, pane identity header (LAY-5, LAY-10). */
   shellStage: { enabled: false, createdOn: "2026-10-25" },
   /** The in-pane `deck` command and its control routes (spec 2026-11-03-agent-orchestration). */
-  agentControl: { enabled: false, createdOn: "2026-11-03" },
+  agentControl: { enabled: true, createdOn: "2026-11-03" },
   /** The launcher in the stage replaces the Open board as the start surface (spec 2026-11-04-launcher-in-stage). */
   stageLauncher: { enabled: false, createdOn: "2026-11-04" },
 } satisfies ReleaseSwitchDefinitions);

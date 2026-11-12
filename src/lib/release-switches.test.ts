@@ -68,8 +68,8 @@ describe("temporary release switches", () => {
 });
 
 describe("the shipped switch table", () => {
-  it("keeps agentControl dark in a release and lit in development", () => {
-    expect(isReleaseSwitchEnabled("agentControl", resolveReleaseSwitches(false))).toBe(false);
+  it("ships agentControl in a release and in development", () => {
+    expect(isReleaseSwitchEnabled("agentControl", resolveReleaseSwitches(false))).toBe(true);
     expect(isReleaseSwitchEnabled("agentControl", resolveReleaseSwitches(true))).toBe(true);
   });
   it("keeps stageLauncher dark in a release and lit in development", () => {
