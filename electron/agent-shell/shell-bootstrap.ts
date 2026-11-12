@@ -33,6 +33,12 @@ export interface AgentShellPaths {
   readonly binDir: string;
   readonly zshDir: string;
   readonly bashRcfile: string;
+  /**
+   * Windows only, and only while the `deck` command is written: the one directory a Windows pane
+   * puts on PATH. It holds `deck` and nothing else. `binDir` stays off PATH there because it
+   * holds the sh wrappers, which Git Bash would run in front of the real `claude`.
+   */
+  readonly winBinDir?: string;
 }
 
 export interface BootstrapLaunch {
@@ -55,6 +61,11 @@ export function opencodeSignalsMarkerPath(userDataDir: string): string {
 /** What the opencode wrapper exports as `OPENCODE_CONFIG_DIR`; Deck's plugin lives in `plugin/`. */
 export function opencodeConfigDir(userDataDir: string): string {
   return path.join(userDataDir, AGENT_SHELL_DIR, "opencode");
+}
+
+/** Where the Windows `deck` lives: its own directory, see `AgentShellPaths.winBinDir`. */
+export function windowsBinDir(userDataDir: string): string {
+  return path.join(userDataDir, AGENT_SHELL_DIR, "win-bin");
 }
 
 export function agentShellPaths(userDataDir: string): AgentShellPaths {

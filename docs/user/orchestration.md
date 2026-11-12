@@ -10,8 +10,9 @@ The `deck` command that drives this is not in release builds yet.
 ## The deck command
 
 `deck` is a command that exists only inside the terminal panes Deck opens. Agents use it to open
-and steer other panes, and you can type it yourself. It works in zsh, bash and fish on macOS. An
-ordinary terminal and Windows have no `deck` command. Inside a pane it can still lose track of
+and steer other panes, and you can type it yourself. It works in zsh, bash and fish on macOS. On
+Windows it works from Git Bash inside a pane; typing it at the PowerShell prompt or in `cmd`
+prints a line saying so. An ordinary terminal has no `deck` command. Inside a pane it can still lose track of
 the pane: a Codex background-service subcommand and opencode with Signals off start without the
 pane's identity. There `deck` prints one line saying so and exits with code 3.
 
@@ -146,4 +147,4 @@ Use `--prompt` only for an agent you know asks nothing on first run.
   type into any worker it opened.
 - **Adopt your panes.** A coordinator controls only the panes it opened itself, never one you
   started.
-- **Run outside a Deck pane**, or on Windows.
+- **Run outside a Deck pane**, or in PowerShell or `cmd` on Windows.

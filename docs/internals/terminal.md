@@ -517,7 +517,13 @@ listener, the pane token and the renderer's own paths. Five things are easy to g
   while the `agentControl` switch is on, and removes when it is off. The router is mounted
   under the same condition, so a release build answers `/control/` with the 404 any unknown
   path gets. It reaches a pane through the same `PATH` bootstrap as the wrappers, so a shell
-  without one, and Windows, has no `deck`. All decisions and all formatting live in main; the
+  without one has no `deck`. On Windows the script lives alone in `agent-shell/win-bin/`, the
+  one directory a Windows pane puts on `Path`: `agent-shell/bin` holds the sh wrappers, which
+  Git Bash would run in front of the real `claude`. A `deck.cmd` stub sits beside it because
+  PowerShell lists an extensionless file on `PATH` as an Application, and `deck` typed there
+  would open the shell's "Open with" dialog. `deck` runs from Git Bash only, and the router
+  is mounted on Windows by `controlSupported()`, not `hooksSupported()`, which also decides
+  whether agents get hook scripts. All decisions and all formatting live in main; the
   shim only builds a form-encoded body and maps the HTTP status to an exit code.
 - **The mirror is the renderer's report, and main never classifies.** The renderer sends
   every change of a pane's phase and attention through `pane_attention_report`
@@ -538,7 +544,16 @@ listener, the pane token and the renderer's own paths. Five things are easy to g
   that holds the token and deliberately reports the agent's tty. The token is the credential,
   as it is for hooks; a loopback HTTP listener cannot read the peer's pid, so a stronger proof
   would need a Unix socket. A missing pane, a wrong token and a wrong tty get the same 403
-  and the same code. Scope is a second, separate table
+  and the same code. On Windows a pane has no tty, so the shim reports the Windows pids of
+  itself and of every ancestor its Git Bash knows, and main accepts the call when one of them
+  runs below the pane's shell in a process snapshot taken for that request, after the token has
+  passed ([`windows-caller.ts`](../../electron/control/windows-caller.ts)). A list, not the
+  shim's own parent chain: a forking bash leaves the script's Windows parent dead, and five
+  of six measured call shapes (`bash -c` with a trailing command, `-lc`, a subshell, `&&`, a
+  nested script) lost the chain above the script. Windows reuses pids, so the check only
+  requires a child to be no older than its parent; the pid list is as self-reported as the
+  tty. It costs a PowerShell snapshot per call, about 1.4 s a `deck status` measured, which
+  is the reason to move to the socket's peer pid if it proves too slow. Scope is a second, separate table
   ([`opened-by.ts`](../../electron/control/opened-by.ts)): a pane acts on itself (`read`,
   `wait`) and on panes it opened, and a target outside that answers like a missing pane. A
   pane sending to or closing itself gets the same status and code with its own message. The

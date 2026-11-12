@@ -47,6 +47,9 @@ import { validateResizeOptions, validateSpawnOptions } from "./pty/spawn";
 import { ptyInfo, type PtyInfo } from "./pty/info";
 import { validateAgentProcessMatchers } from "./platform/classify";
 import { addLocalBinToPath } from "./platform/windows-path";
+import { readProcessTable as readWindowsProcessTable } from "./platform/windows";
+import { controlSupported } from "./control/control-supported";
+import { callerInPane } from "./control/windows-caller";
 import { censusFor, CloseFlight, QuitFlight } from "./quit-flow";
 import { MAIN_LABEL, WindowRegistry } from "./window-lifecycle";
 import { INITIAL_OVERLAY_COLORS, windowChromeOptions } from "./window-options";
@@ -199,7 +202,7 @@ const browserPanels = new BrowserPanels({
 // the host runs hooks at all; a Deck without the switch answers `/control/`
 // with the 404 any unknown path gets.
 const agentControl =
-  hooksSupported() &&
+  controlSupported() &&
   isReleaseSwitchEnabled("agentControl", resolveReleaseSwitches(!app.isPackaged));
 // The renderer reports every pane's phase and attention here whether or not the switch is on
 // (a report is cheap); only the control router reads it.
@@ -208,6 +211,19 @@ const controlRouter = agentControl
   ? createControlRouter({
       tokenFor: (paneId) => pty.hookTokenOf(paneId),
       ttyFor: (paneId) => pty.ttyNameOf(paneId),
+      // A Windows pane has no tty: the caller is placed by its process tree instead.
+      ...(process.platform === "win32"
+        ? {
+            windowsCallerInPane: async (paneId: number, pids: readonly number[]) => {
+              const shellPid = pty.shellPidOf(paneId);
+              // One fresh snapshot per request, never cached: a cached tree is how a reused pid
+              // would keep a stranger inside the pane.
+              return (
+                shellPid !== null && callerInPane(await readWindowsProcessTable(), shellPid, pids)
+              );
+            },
+          }
+        : {}),
       version: () => app.getVersion(),
       windowOf: (paneId) => coordinator.owner(paneId),
       deliver: (paneId, event, payload) => coordinator.deliver(paneId, event, payload),

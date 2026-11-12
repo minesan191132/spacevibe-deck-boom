@@ -1,6 +1,6 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import path, { join } from "node:path";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -235,5 +235,37 @@ describe("validateResizeOptions", () => {
     [{ id: 7, cols: 80, rows: 32_768 }, "rows"],
   ])("rejects malformed resize_pty payload %#", (payload, field) => {
     expect(() => validateResizeOptions(payload)).toThrow(field);
+  });
+});
+
+describe("buildEnv — the Windows deck directory on PATH", () => {
+  // Built with path.win32 so no backslash has to survive a string literal.
+  const w = (...parts: string[]) => path.win32.join(...parts);
+  const WIN = w("C:", "ud", "agent-shell", "win-bin");
+  const SYSTEM = w("C:", "Windows");
+  const GIT = w("C:", "Git", "cmd");
+  const pane = (winBinDir?: string) => ({
+    paneId: 7,
+    hookToken: "t",
+    hookPort: 1234,
+    agentShell: { binDir: w("C:", "ud", "bin"), zshDir: "z", bashRcfile: "b", winBinDir },
+  });
+
+  it("puts win-bin first on the existing Path key and adds no second variable", () => {
+    const env = buildEnv({ Path: `${SYSTEM};${GIT}` }, "1", pane(WIN), "win32");
+    expect(env.Path).toBe(`${WIN};${SYSTEM};${GIT}`);
+    expect(Object.keys(env).filter((key) => key.toLowerCase() === "path")).toEqual(["Path"]);
+  });
+
+  it("adds it once, whatever the case of what is already there", () => {
+    const already = `${WIN.toUpperCase()};${SYSTEM}`;
+    expect(buildEnv({ PATH: already }, "1", pane(WIN), "win32").PATH).toBe(already);
+  });
+
+  it("leaves PATH alone off Windows or without a directory, and never offers the sh wrappers", () => {
+    expect(buildEnv({ PATH: "/bin" }, "1", pane(WIN), "darwin").PATH).toBe("/bin");
+    expect(buildEnv({ Path: SYSTEM }, "1", pane(undefined), "win32").Path).toBe(SYSTEM);
+    const withDeck = buildEnv({ Path: SYSTEM }, "1", pane(WIN), "win32").Path ?? "";
+    expect(withDeck.split(";")).not.toContain(w("C:", "ud", "bin"));
   });
 });

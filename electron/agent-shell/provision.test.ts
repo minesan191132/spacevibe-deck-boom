@@ -13,7 +13,7 @@ import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { WRAPPED_AGENTS, agentWrapperSource } from "./agent-wrappers";
-import { DECK_CLI_FILE, deckCliSource } from "./deck-cli";
+import { DECK_CLI_FILE, DECK_CMD_STUB, DECK_CMD_STUB_FILE, deckCliSource } from "./deck-cli";
 import { OPENCODE_PLUGIN_FILE, opencodePluginSource } from "./opencode-plugin";
 import { provisionAgentShell, userOpencodeInstructions, wrapperOptions } from "./provision";
 import { opencodeConfigDir } from "./shell-bootstrap";
@@ -116,6 +116,7 @@ describe("provisionAgentShell — the deck command", () => {
     const userData = path.join(ROOT, "control-on");
     const paths = await provisionAgentShell(userData, vi.fn(), process.env, {
       agentControl: true,
+      platform: "darwin",
     });
     expect(readFileSync(deckIn(paths!.binDir), "utf8")).toBe(deckCliSource());
     if (process.platform !== "win32") {
@@ -136,9 +137,15 @@ describe("provisionAgentShell — the deck command", () => {
 
   it("removes a deck an earlier run left behind once the switch is off", async () => {
     const userData = path.join(ROOT, "control-stale");
-    const on = await provisionAgentShell(userData, vi.fn(), process.env, { agentControl: true });
+    const on = await provisionAgentShell(userData, vi.fn(), process.env, {
+      agentControl: true,
+      platform: "darwin",
+    });
     expect(readdirSync(on!.binDir)).toContain(DECK_CLI_FILE);
-    const off = await provisionAgentShell(userData);
+    const off = await provisionAgentShell(userData, vi.fn(), process.env, {
+      agentControl: false,
+      platform: "darwin",
+    });
     expect(readdirSync(off!.binDir)).not.toContain(DECK_CLI_FILE);
   });
 
@@ -148,9 +155,43 @@ describe("provisionAgentShell — the deck command", () => {
     // A directory named deck is something `rm` without `recursive` refuses to delete.
     mkdirSync(path.join(deckIn(binDir), "occupied"), { recursive: true });
     const log = vi.fn();
-    const paths = await provisionAgentShell(userData, log);
+    const paths = await provisionAgentShell(userData, log, process.env, {
+      agentControl: false,
+      platform: "darwin",
+    });
     expect(paths).not.toBeNull();
     expect(log).toHaveBeenCalledTimes(1);
     expect(readdirSync(binDir)).toContain("claude");
+  });
+});
+
+describe("provisionAgentShell — the deck command on Windows", () => {
+  const options = { agentControl: true, platform: "win32" } as const;
+  const winBin = (userData: string) => path.join(userData, "agent-shell", "win-bin");
+
+  it("writes the Windows deck alone into win-bin and leaves the sh wrappers out of PATH's reach", async () => {
+    const userData = path.join(ROOT, "win-on");
+    const paths = await provisionAgentShell(userData, vi.fn(), process.env, options);
+    expect(paths?.winBinDir).toBe(winBin(userData));
+    expect(readdirSync(winBin(userData)).sort()).toEqual([DECK_CLI_FILE, DECK_CMD_STUB_FILE]);
+    expect(readFileSync(path.join(winBin(userData), DECK_CMD_STUB_FILE), "utf8")).toBe(
+      DECK_CMD_STUB,
+    );
+    expect(readFileSync(path.join(winBin(userData), DECK_CLI_FILE), "utf8")).toBe(
+      deckCliSource("windows"),
+    );
+    // The macOS layout is untouched: the wrappers, and no deck beside them.
+    expect(readdirSync(paths!.binDir)).not.toContain(DECK_CLI_FILE);
+  });
+
+  it("offers no win-bin and writes no deck while agent control is off, and removes a stale one", async () => {
+    const userData = path.join(ROOT, "win-off");
+    await provisionAgentShell(userData, vi.fn(), process.env, options);
+    const paths = await provisionAgentShell(userData, vi.fn(), process.env, {
+      agentControl: false,
+      platform: "win32",
+    });
+    expect(paths?.winBinDir).toBeUndefined();
+    expect(readdirSync(winBin(userData))).toEqual([]);
   });
 });

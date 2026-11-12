@@ -69,6 +69,8 @@ async function start(
     onTtyRead?: () => void;
     /** The router's clock; a send is stamped with it. */
     now?: () => number;
+    /** Windows mode: the pid check the router runs in place of the tty check. */
+    windowsCallerInPane?: (paneId: number, pids: readonly number[]) => Promise<boolean>;
   } = {},
 ) {
   const log = vi.fn<(message: string) => void>();
@@ -83,6 +85,9 @@ async function start(
       return paneId === 7 ? TTY : null;
     },
     ...(options.now === undefined ? {} : { now: options.now }),
+    ...(options.windowsCallerInPane === undefined
+      ? {}
+      : { windowsCallerInPane: options.windowsCallerInPane }),
     version: () => "9.9.9",
     windowOf: (paneId) =>
       paneId === 7 ? (options.window === undefined ? "main" : options.window) : null,
@@ -748,5 +753,48 @@ describe("control router — pane wait (ORC14-15)", () => {
     hangup.abort();
     await pending;
     await vi.waitFor(() => expect(signal?.aborted).toBe(true));
+  });
+});
+
+describe("control router — Windows caller identity", () => {
+  const winHeaders = { "x-deck-tty": "", "x-deck-winpid": "4120,3304" };
+
+  it("serves a call whose pids the pane check accepts, with no tty involved", async () => {
+    const seen: Array<[number, readonly number[]]> = [];
+    const { call } = await start(undefined, {
+      windowsCallerInPane: (paneId, pids) => {
+        seen.push([paneId, pids]);
+        return Promise.resolve(true);
+      },
+    });
+    const reply = await call("status", {}, winHeaders);
+    expect(reply.status).toBe(200);
+    expect(reply.text).toContain("pane 7");
+    expect(seen).toEqual([[7, [4120, 3304]]]);
+  });
+
+  it("answers the closed 403 when the pids are not below the shell, or the check fails", async () => {
+    for (const check of [
+      () => Promise.resolve(false),
+      () => Promise.reject(new Error("powershell timed out")),
+    ]) {
+      const { call, log } = await start(undefined, { windowsCallerInPane: check });
+      const reply = await call("status", {}, winHeaders);
+      expect(reply.status).toBe(403);
+      expect(JSON.parse(reply.text)).toEqual({ ok: false, error: "forbidden" });
+      expect(log.mock.calls[0]?.[0]).toContain("not below the pane shell");
+    }
+  });
+
+  it("never runs the process check for a wrong token", async () => {
+    const check = vi.fn<(paneId: number, pids: readonly number[]) => Promise<boolean>>(() =>
+      Promise.resolve(true),
+    );
+    const { call } = await start(undefined, { windowsCallerInPane: check });
+    const reply = await call("status", {}, { ...winHeaders, "x-deck-token": "guess" });
+    expect(reply.status).toBe(403);
+    const noPids = await call("status", {}, { "x-deck-tty": "" });
+    expect(noPids.status).toBe(403);
+    expect(check).not.toHaveBeenCalled();
   });
 });

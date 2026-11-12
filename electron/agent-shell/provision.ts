@@ -18,7 +18,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { WRAPPED_AGENTS, agentWrapperSource, type WrapperOptions } from "./agent-wrappers";
-import { DECK_CLI_FILE, deckCliSource } from "./deck-cli";
+import { DECK_CLI_FILE, DECK_CMD_STUB, DECK_CMD_STUB_FILE, deckCliSource } from "./deck-cli";
 import { OPENCODE_PLUGIN_FILE, opencodePluginSource } from "./opencode-plugin";
 import {
   agentShellPaths,
@@ -26,6 +26,7 @@ import {
   codexSignalsMarkerPath,
   opencodeConfigDir,
   opencodeSignalsMarkerPath,
+  windowsBinDir,
   zshDotfiles,
   type AgentShellPaths,
 } from "./shell-bootstrap";
@@ -90,6 +91,8 @@ export function wrapperOptions(userDataDir: string): WrapperOptions {
 export interface ProvisionOptions {
   /** Write the in-pane `deck` command (the `agentControl` switch, resolved by main). */
   readonly agentControl?: boolean;
+  /** Defaults to this host's; a test passes `win32` to exercise the Windows layout. */
+  readonly platform?: NodeJS.Platform;
 }
 
 export async function provisionAgentShell(
@@ -98,8 +101,13 @@ export async function provisionAgentShell(
   env: NodeJS.ProcessEnv = process.env,
   options: ProvisionOptions = {},
 ): Promise<AgentShellPaths | null> {
-  const paths = agentShellPaths(userDataDir);
-  const deckCli = path.join(paths.binDir, DECK_CLI_FILE);
+  const basePaths = agentShellPaths(userDataDir);
+  const windows = (options.platform ?? process.platform) === "win32";
+  const winBinDir = windowsBinDir(userDataDir);
+  // Windows panes put only `win-bin` on PATH; elsewhere `deck` sits beside the wrappers.
+  const deckCli = path.join(windows ? winBinDir : basePaths.binDir, DECK_CLI_FILE);
+  const paths: AgentShellPaths =
+    windows && options.agentControl === true ? { ...basePaths, winBinDir } : basePaths;
   try {
     await Promise.all([
       ...WRAPPED_AGENTS.map((agent) =>
@@ -110,7 +118,12 @@ export async function provisionAgentShell(
         ),
       ),
       ...(options.agentControl === true
-        ? [writeAtomic(deckCli, deckCliSource(), SCRIPT_MODE)]
+        ? [
+            writeAtomic(deckCli, deckCliSource(windows ? "windows" : "posix"), SCRIPT_MODE),
+            ...(windows
+              ? [writeAtomic(path.join(winBinDir, DECK_CMD_STUB_FILE), DECK_CMD_STUB, SCRIPT_MODE)]
+              : []),
+          ]
         : []),
       writeAtomic(
         path.join(opencodeConfigDir(userDataDir), "plugin", OPENCODE_PLUGIN_FILE),
@@ -129,9 +142,11 @@ export async function provisionAgentShell(
   if (options.agentControl !== true) {
     // Apart from the writes above, like the link below: a stale file we cannot remove must not
     // take the wrappers down with it. `force` makes a file that is already absent a success.
-    await fs.rm(deckCli, { force: true }).catch((error: unknown) => {
-      log("Deck: a stale deck command could not be removed from the agent-shell bin.", error);
-    });
+    for (const stale of [deckCli, ...(windows ? [path.join(winBinDir, DECK_CMD_STUB_FILE)] : [])]) {
+      await fs.rm(stale, { force: true }).catch((error: unknown) => {
+        log("Deck: a stale deck command could not be removed from the agent-shell bin.", error);
+      });
+    }
   }
   // Apart from the writes above: a failed link costs opencode its global AGENTS.md, never
   // every agent its wrapper. Windows panes get no wrappers, and a symlink needs privilege there.

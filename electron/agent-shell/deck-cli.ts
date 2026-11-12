@@ -26,13 +26,53 @@
 export const DECK_CLI_FILE = "deck";
 
 /**
+ * Beside the Windows `deck`. PowerShell lists an extensionless file on PATH as an Application
+ * and would hand it to the shell's "Open with" dialog; a `.cmd` of the same name wins that
+ * lookup and says where `deck` does run. Exits 1, the "refused or failed" code.
+ */
+export const DECK_CMD_STUB_FILE = "deck.cmd";
+export const DECK_CMD_STUB = [
+  "@echo off",
+  "echo deck: run this from Git Bash inside a Deck pane; PowerShell and cmd are not supported yet 1>&2",
+  "exit /b 1",
+  "",
+].join("\r\n");
+
+/**
  * Above the slowest answer Deck can give, so curl never gives up before Deck does: a worktree
  * add is 60 s of git plus the git calls that inspect an interrupted checkout, and one slice of a
  * `wait` is 60 s.
  */
 const CURL_TIMEOUT_S = 95;
 
-export function deckCliSource(): string {
+/**
+ * What the shim sends to say it is inside the pane. On macOS the tty of the agent process; on
+ * Windows, where a pane has no tty, the Windows pids of the script and of every ancestor Git
+ * Bash knows. The list is needed because a forked bash leaves the script's own parent pid dead
+ * (control/windows-caller.ts has the measurement). `/proc` is MSYS's; any other `sh` has no
+ * `winpid` and gets the "needs Git Bash" refusal below.
+ */
+const POSIX_IDENTITY = `# The tty of the agent process that runs this command (the wrapper's pid when there is one):
+# Deck accepts a request only from the terminal of the pane whose token it carries.
+tty=$(ps -o tty= -p "\${DECK_AGENT_PID:-$PPID}" 2>/dev/null | tr -d '[:space:]')`;
+
+const WINDOWS_IDENTITY = `# Windows has no tty. Report the Windows pid of this script and of each ancestor Git Bash knows
+# (at most 16); Deck accepts the request when one of them runs below the pane's shell.
+winpids=
+p=$$
+n=0
+while [ "$n" -lt 16 ] && [ -r "/proc/$p/winpid" ]; do
+  winpids="$winpids\${winpids:+,}$(cat "/proc/$p/winpid")"
+  p=$(cat "/proc/$p/ppid" 2>/dev/null) || break
+  case $p in '' | 0) break ;; esac
+  n=$((n + 1))
+done
+[ -n "$winpids" ] || { printf '%s\\n' 'deck: cannot identify this process; run deck from Git Bash' >&2; exit 1; }`;
+
+export type DeckCliPlatform = "posix" | "windows";
+
+export function deckCliSource(platform: DeckCliPlatform = "posix"): string {
+  const windows = platform === "windows";
   return `#!/bin/sh
 # deck: control SpaceVibe Deck from inside one of its panes. Written by Deck at boot; edits are lost.
 # POSIX sh and curl only: every decision and all formatting happen in Deck.
@@ -170,9 +210,7 @@ trap 'rm -f "$body_file"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM HUP
 
-# The tty of the agent process that runs this command (the wrapper's pid when there is one):
-# Deck accepts a request only from the terminal of the pane whose token it carries.
-tty=$(ps -o tty= -p "\${DECK_AGENT_PID:-$PPID}" 2>/dev/null | tr -d '[:space:]')
+${windows ? WINDOWS_IDENTITY : POSIX_IDENTITY}
 
 json=0
 
@@ -185,7 +223,7 @@ post() {
   code=$(curl -q -s -S --noproxy '*' -m "$CURL_TIMEOUT" -o "$body_file" -w '%{http_code}' -X POST \\
     -H "X-Deck-Pane: $DECK_PANE_ID" \\
     -H "X-Deck-Token: $DECK_HOOK_TOKEN" \\
-    -H "X-Deck-Tty: $tty" \\
+    -H "${windows ? "X-Deck-Winpid: $winpids" : "X-Deck-Tty: $tty"}" \\
     "$@" "http://127.0.0.1:$DECK_HOOK_PORT/control/v1/$route")
   curl_status=$?
 }

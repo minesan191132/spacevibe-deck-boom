@@ -258,6 +258,14 @@ export class PtyManager {
     return this.store.get(id)?.hookToken ?? null;
   }
 
+  /**
+   * The pid of the pane's shell, or null once its PTY is gone. On Windows this is the root of the
+   * process tree a `deck` caller must sit in (control/windows-caller.ts).
+   */
+  shellPidOf(id: number): number | null {
+    return this.store.get(id)?.pty.pid ?? null;
+  }
+
   /** The pane's tty without `/dev/` (the form `ps -o tty=` prints), or null once its PTY is gone. */
   ttyNameOf(id: number): string | null {
     return this.store.get(id)?.ttyName || null;

@@ -22,6 +22,7 @@ import {
   tokensMatch,
   type HookRequestHead,
 } from "../agent-hooks/hook-request";
+import { HEADER_WINPID, parseWinPids } from "./windows-caller";
 
 /** Every control URL starts here; the hook listener hands such a request to the control router. */
 export const CONTROL_PATH_PREFIX = "/control/";
@@ -45,7 +46,17 @@ export type ControlRefusal = {
 };
 
 export type ControlHeadResult =
-  ControlRefusal | { readonly ok: true; readonly paneId: number; readonly command: string };
+  | ControlRefusal
+  | {
+      readonly ok: true;
+      readonly paneId: number;
+      readonly command: string;
+      /** Windows only: the pids the shim reported, still to be checked against the pane's tree. */
+      readonly winPids?: readonly number[];
+    };
+
+/** `tty` compares the pane's tty; `windows` has no tty and reports pids (windows-caller.ts). */
+export type ControlIdentity = "tty" | "windows";
 
 function refusal(
   status: ControlRefusal["status"],
@@ -66,6 +77,7 @@ export function authorizeControlHead(
   head: HookRequestHead,
   tokenFor: (paneId: number) => string | null,
   ttyFor: (paneId: number) => string | null,
+  identity: ControlIdentity = "tty",
 ): ControlHeadResult {
   const command = controlCommandOfUrl(head.url);
   if (command === null) {
@@ -85,14 +97,24 @@ export function authorizeControlHead(
   if (expected === null || !tokensMatch(expected, offered)) {
     return refusal(403, "forbidden", expected === null ? "no such pane" : "wrong token", paneId);
   }
-  const tty = ttyFor(paneId) ?? "";
-  const reported = headerValue(head.headers, HEADER_TTY)?.trim() ?? "";
-  if (tty === "" || reported !== tty) {
-    return refusal(403, "forbidden", "wrong tty", paneId);
+  let winPids: readonly number[] | null = null;
+  if (identity === "windows") {
+    // The pids are only parsed here; the process snapshot that judges them is async and costs a
+    // PowerShell, so the router runs it after this head check has passed the token.
+    winPids = parseWinPids(headerValue(head.headers, HEADER_WINPID));
+    if (winPids === null) {
+      return refusal(403, "forbidden", "no usable winpid", paneId);
+    }
+  } else {
+    const tty = ttyFor(paneId) ?? "";
+    const reported = headerValue(head.headers, HEADER_TTY)?.trim() ?? "";
+    if (tty === "" || reported !== tty) {
+      return refusal(403, "forbidden", "wrong tty", paneId);
+    }
   }
   const length = headerValue(head.headers, "content-length");
   if (length !== undefined && Number(length) > CONTROL_MAX_BODY_BYTES) {
     return refusal(413, "too-large", "body too large", paneId);
   }
-  return { ok: true, paneId, command };
+  return { ok: true, paneId, command, ...(winPids === null ? {} : { winPids }) };
 }

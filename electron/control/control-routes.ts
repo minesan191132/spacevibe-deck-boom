@@ -43,6 +43,11 @@ export interface ControlRouterDeps {
   readonly tokenFor: (paneId: number) => string | null;
   /** The pane's tty (without `/dev/`), or null when the pane is not live. */
   readonly ttyFor: (paneId: number) => string | null;
+  /**
+   * Windows only. When present the caller is identified by pid, not tty: true when one of the
+   * pids the shim reported runs below the pane's shell. Absent on macOS, where the tty decides.
+   */
+  readonly windowsCallerInPane?: (paneId: number, pids: readonly number[]) => Promise<boolean>;
   readonly version: () => string;
   /** The label of the window that owns the pane, or null while it is being transferred. */
   readonly windowOf: (paneId: number) => string | null;
@@ -331,12 +336,29 @@ export function createControlRouter(deps: ControlRouterDeps): ControlRouter {
       { method: request.method, url: request.url, headers: request.headers },
       deps.tokenFor,
       deps.ttyFor,
+      deps.windowsCallerInPane === undefined ? "tty" : "windows",
     );
     if (!head.ok) {
       refused(request, head.paneId, head.reason);
       send(response, head.status, JSON.stringify({ ok: false, error: head.error }), true);
       request.resume();
       return;
+    }
+    if (deps.windowsCallerInPane !== undefined) {
+      // After the token, so only a holder of the pane token can make Deck read the process table.
+      // Anything that goes wrong answers like a wrong caller: the closed 403, reason in the log.
+      let inPane = false;
+      try {
+        inPane = await deps.windowsCallerInPane(head.paneId, head.winPids ?? []);
+      } catch {
+        inPane = false;
+      }
+      if (!inPane) {
+        refused(request, head.paneId, "caller is not below the pane shell");
+        send(response, 403, JSON.stringify({ ok: false, error: "forbidden" }), true);
+        request.resume();
+        return;
+      }
     }
     const body = await readBody(request);
     if (!body.ok) {

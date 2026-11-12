@@ -706,3 +706,30 @@ describe.skipIf(!POSIX)("deck shim against the real hook server and the real cur
     expect(pushed).toEqual([]);
   });
 });
+
+describe("the Windows variant", () => {
+  const windows = deckCliSource("windows");
+  const posix = deckCliSource();
+
+  it("identifies the caller by Windows pids and never asks ps for a tty", () => {
+    expect(windows).toContain('-H "X-Deck-Winpid: $winpids"');
+    expect(windows).toContain("/proc/$p/winpid");
+    expect(windows).not.toContain("X-Deck-Tty");
+    expect(windows).not.toContain("ps -o");
+  });
+
+  it("leaves the macOS script as it was: the tty header and the ps lookup", () => {
+    expect(posix).toContain('-H "X-Deck-Tty: $tty"');
+    expect(posix).toContain("ps -o tty=");
+    expect(posix).not.toContain("winpid");
+    expect(deckCliSource("posix")).toBe(posix);
+  });
+
+  it("is valid sh in both variants", () => {
+    for (const source of [posix, windows]) {
+      const file = path.join(ROOT, "syntax-check");
+      writeFileSync(file, source);
+      expect(spawnSync("sh", ["-n", file]).status).toBe(0);
+    }
+  });
+});

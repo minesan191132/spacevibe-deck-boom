@@ -134,10 +134,24 @@ export interface PaneEnv {
   readonly agentShell?: AgentShellPaths | null;
 }
 
+/**
+ * `dir` first on the Windows path variable, once. The key is whatever the environment already
+ * spells it (`Path` almost always): a second `PATH` key beside it would leave the child with two
+ * variables and an unpredictable winner.
+ */
+export function prependWindowsPath(env: NodeJS.ProcessEnv, dir: string): void {
+  const key = Object.keys(env).find((name) => name.toLowerCase() === "path") ?? "Path";
+  const entries = (env[key] ?? "").split(";").filter((entry) => entry !== "");
+  if (!entries.some((entry) => entry.toLowerCase() === dir.toLowerCase())) {
+    env[key] = [dir, ...entries].join(";");
+  }
+}
+
 export function buildEnv(
   base: NodeJS.ProcessEnv,
   version: string,
   pane?: PaneEnv,
+  hostPlatform: NodeJS.Platform = process.platform,
 ): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {
     ...base,
@@ -171,6 +185,10 @@ export function buildEnv(
       env.DECK_HOOK_PORT = String(pane.hookPort);
     } else {
       delete env.DECK_HOOK_PORT;
+    }
+    // The Windows `deck` is found through PATH like the macOS one; see `winBinDir`.
+    if (hostPlatform === "win32" && pane.agentShell?.winBinDir) {
+      prependWindowsPath(env, pane.agentShell.winBinDir);
     }
   }
   return env;

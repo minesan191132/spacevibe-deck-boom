@@ -47,6 +47,55 @@ describe("controlCommandOfUrl", () => {
   });
 });
 
+describe("authorizeControlHead — Windows identity", () => {
+  const checkWindows = (headers: Record<string, string | undefined>) =>
+    authorizeControlHead(
+      head({ headers: { "x-deck-tty": undefined, ...headers } }),
+      tokenFor,
+      // A Windows pane has no tty; the tty lookup must not decide anything.
+      () => "",
+      "windows",
+    );
+
+  it("takes the reported pids in place of a tty and leaves the tree check to the router", () => {
+    expect(checkWindows({ "x-deck-winpid": "4120,3304" })).toEqual({
+      ok: true,
+      paneId: 7,
+      command: "status",
+      winPids: [4120, 3304],
+    });
+  });
+
+  it("refuses a missing or malformed pid list with the same 403 as any other wrong caller", () => {
+    for (const winpid of [undefined, "", "0", "12a", "-4", "1,,2", "1 2", "1e3", "12345678901"]) {
+      expect(checkWindows({ "x-deck-winpid": winpid })).toMatchObject({
+        ok: false,
+        status: 403,
+        error: "forbidden",
+        reason: "no usable winpid",
+      });
+    }
+    expect(checkWindows({ "x-deck-winpid": Array(17).fill("5").join(",") })).toMatchObject({
+      ok: false,
+      status: 403,
+    });
+  });
+
+  it("still checks the token before looking at the pids", () => {
+    expect(checkWindows({ "x-deck-token": "wrong", "x-deck-winpid": "4120" })).toMatchObject({
+      ok: false,
+      reason: "wrong token",
+    });
+  });
+
+  it("does not let a tty header stand in for pids", () => {
+    expect(checkWindows({ "x-deck-tty": TTY })).toMatchObject({
+      ok: false,
+      reason: "no usable winpid",
+    });
+  });
+});
+
 describe("authorizeControlHead", () => {
   it("accepts a POST from a live pane with its token on its own tty", () => {
     expect(check({})).toEqual({ ok: true, paneId: 7, command: "status" });
