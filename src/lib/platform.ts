@@ -6,6 +6,8 @@ export interface DesktopEnvironment {
   readonly platform: DesktopPlatform;
   readonly homeDir: string;
   readonly isDevelopment?: boolean;
+  /** Windows build number (ConPTY behaviour depends on it); absent elsewhere. */
+  readonly windowsBuild?: number;
 }
 
 type ModifierEvent = Readonly<Pick<KeyboardEvent, "metaKey" | "ctrlKey">>;
@@ -51,10 +53,19 @@ export function parseDesktopEnvironment(value: unknown): DesktopEnvironment {
   if (value.isDevelopment !== undefined && typeof value.isDevelopment !== "boolean") {
     throw new Error("Desktop environment isDevelopment must be a boolean");
   }
+  // A bad build number only costs the ConPTY hint, so it is dropped, not thrown:
+  // throwing here would fall back to "unsupported" and kill every shortcut.
+  const windowsBuild =
+    typeof value.windowsBuild === "number" &&
+    Number.isInteger(value.windowsBuild) &&
+    value.windowsBuild > 0
+      ? value.windowsBuild
+      : undefined;
   return Object.freeze({
     platform,
     homeDir: value.homeDir,
     ...(value.isDevelopment === undefined ? {} : { isDevelopment: value.isDevelopment }),
+    ...(windowsBuild === undefined || platform !== "windows" ? {} : { windowsBuild }),
   });
 }
 

@@ -172,6 +172,14 @@ export function toFontStack(family: string): string {
   return `"${family}", ${monoFontFallback()}`;
 }
 
+/** xterm's ConPTY hint; empty off Windows or when the host sent no build. */
+export function windowsPtyOption(): { windowsPty?: { backend: "conpty"; buildNumber: number } } {
+  const { platform, windowsBuild } = getDesktopEnvironment();
+  return platform === "windows" && windowsBuild !== undefined
+    ? { windowsPty: { backend: "conpty", buildNumber: windowsBuild } }
+    : {};
+}
+
 export function createPane(
   id: number,
   initial: Settings,
@@ -264,6 +272,11 @@ export function createPane(
     // top of a per-cell contrast computation in the render path. A theme's
     // ANSI colours meet their floors in the theme itself
     // (`built-in-themes.test.ts`), not here.
+    //
+    // node-pty runs shells behind ConPTY on Windows. Telling xterm so (with the
+    // build) makes it reflow wrapped lines as ConPTY does; otherwise a TUI's
+    // erase/redraw lands on the wrong rows and deleted text stays on screen.
+    ...windowsPtyOption(),
     //
     // A pane built for an adoption starts at the source's capture geometry, so
     // nothing has to resize while the route is still `Transferring`.

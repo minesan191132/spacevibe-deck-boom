@@ -4,6 +4,7 @@
  * token usage and session history, plus the accelerator-suspend signal a
  * Shortcuts row sends while recording a chord.
  */
+import os from "node:os";
 import path from "node:path";
 import { app, BrowserWindow, ipcMain, type IpcMainInvokeEvent } from "electron";
 import { CHANNELS } from "./channels";
@@ -31,6 +32,12 @@ export interface RegisterServicesDeps {
   readonly setRecording: (senderId: number, recording: boolean) => void;
   readonly imageRootsFor: (senderId: number) => readonly string[] | Promise<readonly string[]>;
   readonly activateImageRootFor: (senderId: number, root: unknown) => boolean | Promise<boolean>;
+}
+
+/** `10.0.19045` → 19045; undefined when the release string has no build part. */
+function windowsBuildNumber(): number | undefined {
+  const build = Number(os.release().split(".")[2]);
+  return Number.isInteger(build) && build > 0 ? build : undefined;
 }
 
 export function registerServices(deps: RegisterServicesDeps): void {
@@ -90,6 +97,9 @@ export function registerServices(deps: RegisterServicesDeps): void {
           ? "windows"
           : "unsupported",
     homeDir: app.getPath("home"),
+    // xterm needs the ConPTY build to reflow wrapped lines the way Windows does;
+    // without it a TUI's erase sequences leave ghost cells behind.
+    ...(process.platform === "win32" ? { windowsBuild: windowsBuildNumber() } : {}),
   }));
   ipcMain.handle(CHANNELS.resolvePaths, (_event, { cwd, paths }) => resolvePaths(cwd, paths));
   ipcMain.handle(CHANNELS.openEditor, (_event, { request }) =>

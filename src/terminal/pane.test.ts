@@ -4,7 +4,7 @@ import { Terminal } from "@xterm/xterm";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { initializeDesktopEnvironment, resetDesktopEnvironmentForTests } from "../lib/platform";
 import { DEFAULT_SETTINGS, type Settings } from "../settings/settings-schema";
-import { createPane, isInterruptKey, toFontStack, type PaneEvents } from "./pane";
+import { createPane, isInterruptKey, toFontStack, windowsPtyOption, type PaneEvents } from "./pane";
 
 beforeAll(() => {
   // Never fires: nothing in this file resizes anything, and `fit()` is
@@ -315,5 +315,30 @@ describe("Pane under GUI zoom", () => {
     at(1, 15);
     expect(propose).toHaveBeenCalledTimes(1);
     pane.dispose();
+  });
+});
+
+describe("windowsPtyOption", () => {
+  afterEach(() => {
+    resetDesktopEnvironmentForTests();
+  });
+
+  it("tells xterm the ConPTY build on Windows", () => {
+    initializeDesktopEnvironment({
+      platform: "windows",
+      homeDir: "C:\\Users\\Deck",
+      windowsBuild: 19045,
+    });
+    expect(windowsPtyOption()).toEqual({ windowsPty: { backend: "conpty", buildNumber: 19045 } });
+  });
+
+  it("sends no hint on Windows when the host reported no build", () => {
+    initializeDesktopEnvironment({ platform: "windows", homeDir: "C:\\Users\\Deck" });
+    expect(windowsPtyOption()).toEqual({});
+  });
+
+  it("sends no hint off Windows", () => {
+    initializeDesktopEnvironment({ platform: "macos", homeDir: "/Users/dev" });
+    expect(windowsPtyOption()).toEqual({});
   });
 });

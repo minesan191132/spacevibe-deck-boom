@@ -7,6 +7,8 @@ the release PR, and frozen at the tag — never an auto-generated commit list.
 
 ## Unreleased
 
+- **Cleaner terminal redraws on Windows.** Deck now tells the terminal it runs behind Windows' ConPTY, so
+  an agent that erases and redraws its prompt no longer leaves stale text behind.
 - **Resize handles let go when you do.** Letting go of the mouse now always ends a drag of
   [the seam beside the rail](docs/user/getting-started.md), the side panel's edge or a split
   divider. The column or pane no longer keeps following the pointer until the next click.

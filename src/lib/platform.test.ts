@@ -13,6 +13,17 @@ describe("desktop environment", () => {
     resetDesktopEnvironmentForTests();
   });
 
+  it("keeps a valid Windows build and drops a bad or foreign one without throwing", () => {
+    const win = { platform: "windows", homeDir: String.raw`C:\Users\dev` };
+    expect(parseDesktopEnvironment({ ...win, windowsBuild: 19045 }).windowsBuild).toBe(19045);
+    expect(parseDesktopEnvironment({ ...win, windowsBuild: "19045" }).windowsBuild).toBeUndefined();
+    expect(parseDesktopEnvironment({ ...win, windowsBuild: -1 }).windowsBuild).toBeUndefined();
+    expect(
+      parseDesktopEnvironment({ platform: "macos", homeDir: "/Users/dev", windowsBuild: 19045 })
+        .windowsBuild,
+    ).toBeUndefined();
+  });
+
   it("accepts validated macOS, Windows, and unsupported values", () => {
     expect(
       parseDesktopEnvironment({
