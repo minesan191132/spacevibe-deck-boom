@@ -27,7 +27,7 @@ const ROOT = realpathSync(mkdtempSync(path.join(tmpdir(), "deck-cli-")));
 const SHIM = path.join(ROOT, "deck");
 const STUBS = path.join(ROOT, "stubs");
 const PS_ONLY = path.join(ROOT, "ps-only");
-// Windows panes get no `deck` (no wrappers, no hook transport), so there is no shell to run it in.
+// These run the macOS script under `sh`; the Windows variant is checked as text and by `sh -n` below.
 const POSIX = process.platform !== "win32";
 const SHELLS = POSIX
   ? [...new Set(["/bin/sh", "/bin/dash"].filter((shell) => existsSync(shell)))]
@@ -718,6 +718,15 @@ describe("the Windows variant", () => {
     expect(windows).not.toContain("ps -o");
   });
 
+  it("hands curl every argument verbatim and every path in Windows form", () => {
+    // Git Bash would otherwise turn `text=/clear` or `cwd=/d/work` into a path under its own root.
+    expect(windows).toContain("MSYS2_ARG_CONV_EXCL='*'");
+    expect(windows).toContain('body_file=$(cygpath -m "$body_file")');
+    expect(windows).toContain('cygpath -am -- "$1"');
+    expect(posix).not.toContain("cygpath");
+    expect(posix).not.toContain("MSYS2");
+  });
+
   it("leaves the macOS script as it was: the tty header and the ps lookup", () => {
     expect(posix).toContain('-H "X-Deck-Tty: $tty"');
     expect(posix).toContain("ps -o tty=");
@@ -725,7 +734,7 @@ describe("the Windows variant", () => {
     expect(deckCliSource("posix")).toBe(posix);
   });
 
-  it("is valid sh in both variants", () => {
+  it.skipIf(spawnSync("sh", ["-c", "exit 0"]).status !== 0)("is valid sh in both variants", () => {
     for (const source of [posix, windows]) {
       const file = path.join(ROOT, "syntax-check");
       writeFileSync(file, source);

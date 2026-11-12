@@ -10,6 +10,8 @@
  *
  * - **Identity.** The pane variables are the three `DECK_*` ones; a Codex daemon subcommand or an
  *   opencode with Signals off has them stripped by its wrapper, and the script says so (exit 3).
+ * - **Windows.** The same script runs from Git Bash with a different identity block, path
+ *   conversion and header (`deckCliSource("windows")`); see `WINDOWS_IDENTITY`.
  * - **tty.** One `ps` lookup on `DECK_AGENT_PID` (the wrapper's agent pid, which keeps the pane's
  *   terminal even when an agent runs the command from a tool shell with none), else on the
  *   script's parent. The Codex hook script walks up looking for a process named `codex`; this
@@ -67,7 +69,27 @@ while [ "$n" -lt 16 ] && [ -r "/proc/$p/winpid" ]; do
   case $p in '' | 0) break ;; esac
   n=$((n + 1))
 done
+# Git Bash rewrites any argument that looks like a POSIX path when it starts a native program,
+# "text=/clear" and "cwd=/d/work" included. Give curl every argument as written, and give it the
+# body file as a Windows path, since it will no longer be converted.
+export MSYS2_ARG_CONV_EXCL='*'
+body_file=$(cygpath -m "$body_file")
 [ -n "$winpids" ] || { printf '%s\\n' 'deck: cannot identify this process; run deck from Git Bash' >&2; exit 1; }`;
+
+const POSIX_ABSOLUTE = `absolute() {
+  case $1 in
+    /*) printf '%s' "$1" ;;
+    *) printf '%s/%s' "$PWD" "$1" ;;
+  esac
+}`;
+
+/**
+ * A path from Git Bash may be `/d/work`, `D:/work` or relative; main wants the Windows form
+ * (`D:/work`), which `cygpath -am` gives for all three whether or not the path exists.
+ */
+const WINDOWS_ABSOLUTE = `absolute() {
+  cygpath -am -- "$1"
+}`;
 
 export type DeckCliPlatform = "posix" | "windows";
 
@@ -178,12 +200,7 @@ valid_id() {
   esac
 }
 
-absolute() {
-  case $1 in
-    /*) printf '%s' "$1" ;;
-    *) printf '%s/%s' "$PWD" "$1" ;;
-  esac
-}
+${windows ? WINDOWS_ABSOLUTE : POSIX_ABSOLUTE}
 
 outside_pane() {
   printf '%s\\n' 'deck: run this inside a SpaceVibe Deck pane (a Codex daemon subcommand or opencode with Signals off strips the pane identity)' >&2

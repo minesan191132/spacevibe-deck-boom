@@ -6,7 +6,8 @@
  * of the agent process that ran the shim must be the pane's own, for EVERY caller. A hook needs
  * that check only for Codex, whose daemon inherits a pane's environment; here any process that
  * inherited the three `DECK_*` variables could otherwise drive the pane, so the tty is what
- * says "this came from inside that pane's terminal".
+ * says "this came from inside that pane's terminal". A Windows pane has no tty; there the shim's
+ * reported pids stand in for it, judged by the router (windows-caller.ts).
  *
  * Pure, so it is tested before a listener exists. Checks run cheapest and least revealing
  * first: the path shape, the method, then identity. An unauthenticated probe therefore sees a

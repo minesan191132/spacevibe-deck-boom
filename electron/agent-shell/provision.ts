@@ -149,7 +149,7 @@ export async function provisionAgentShell(
     }
   }
   // Apart from the writes above: a failed link costs opencode its global AGENTS.md, never
-  // every agent its wrapper. Windows panes get no wrappers, and a symlink needs privilege there.
+  // every agent its wrapper. Windows panes never put the wrappers on PATH, and a symlink needs privilege there.
   if (process.platform !== "win32") {
     await linkOpencodeInstructions(userDataDir, env).catch((error: unknown) => {
       log("Deck: opencode in Deck panes cannot read your global AGENTS.md.", error);
