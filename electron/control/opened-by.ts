@@ -39,14 +39,23 @@ export interface OpenedBy {
 
 export function createOpenedBy(options: OpenedByOptions = {}): OpenedBy {
   const openerOf = new Map<number, number>();
+  /**
+   * Panes that were themselves opened through `deck`, until they end. Separate from `openerOf`
+   * because the opener's end erases its records, and an orphaned worker must not become a
+   * coordinator with team scope the moment its coordinator closes.
+   */
+  const deckOpened = new Set<number>();
   const openedBy = (callerPaneId: number, targetPaneId: number): boolean =>
     openerOf.get(targetPaneId) === callerPaneId;
   return {
     record(childPaneId, openerPaneId) {
-      if (childPaneId !== openerPaneId) openerOf.set(childPaneId, openerPaneId);
+      if (childPaneId === openerPaneId) return;
+      openerOf.set(childPaneId, openerPaneId);
+      deckOpened.add(childPaneId);
     },
     forget(paneId) {
       openerOf.delete(paneId);
+      deckOpened.delete(paneId);
       for (const [child, opener] of openerOf) {
         if (opener === paneId) openerOf.delete(child);
       }
@@ -58,7 +67,7 @@ export function createOpenedBy(options: OpenedByOptions = {}): OpenedBy {
       if (openedBy(callerPaneId, targetPaneId)) return true;
       return (
         TEAM_COMMANDS.includes(command) &&
-        !openerOf.has(callerPaneId) &&
+        !deckOpened.has(callerPaneId) &&
         options.sharesTab?.(callerPaneId, targetPaneId) === true
       );
     },

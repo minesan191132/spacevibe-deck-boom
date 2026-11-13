@@ -61,8 +61,8 @@ Một pane `send`, `read` và `wait` được các pane nó đã mở và các p
 tức những pane bạn đã gom cạnh nó, còn `close` chỉ các pane nó đã mở. Nó cũng `read` và `wait` được
 chính mình, còn `pane list` cho thấy mọi pane trong cửa sổ. Pane ở tab khác thì được trả lời như
 thể nó không tồn tại. Pane đã được mở bằng `deck` thì không có quyền với tab của mình: worker không
-điều khiển worker khác hay coordinator của chúng. Pane shell thường không bao giờ bị gõ vào: `send`
-cần một agent. Mã thoát: 0 xong, 1 bị từ chối hoặc lỗi, 2 sai cú pháp, 3 ngoài pane của Deck, 124 hết thời
+điều khiển worker khác hay coordinator của chúng. Pane shell thường trong tab là của riêng bạn: không
+bao giờ bị gõ vào, đọc hay chờ. Mã thoát: 0 xong, 1 bị từ chối hoặc lỗi, 2 sai cú pháp, 3 ngoài pane của Deck, 124 hết thời
 gian.
 
 ### Chờ

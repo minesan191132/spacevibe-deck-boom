@@ -127,4 +127,12 @@ describe("opened-by team scope (ORC26)", () => {
   it("still refuses a send to itself", () => {
     expect(team().mayAct(COORDINATOR, COORDINATOR, "send")).toBe(false);
   });
+
+  it("keeps a worker without team scope after its coordinator is gone", () => {
+    const openedBy = team();
+    openedBy.forget(COORDINATOR);
+    for (const command of ["send", "read", "wait"]) {
+      expect(openedBy.mayAct(WORKER, TEAMMATE, command)).toBe(false);
+    }
+  });
 });

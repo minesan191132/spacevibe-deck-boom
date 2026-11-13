@@ -115,6 +115,41 @@ describe("createTabManager reports pane state to main (ORC17)", () => {
     tm.dispose();
   });
 
+  it("tells main which tab each pane sits in, so a coordinator can find its teammates (ORC26)", async () => {
+    const reports: PaneAttentionReport[] = [];
+    const infos = new Map([
+      [1, processInfo(1, "/repo", "claude", "agent", "claude")],
+      [2, processInfo(2, "/repo", "zsh", "idle-shell", null)],
+      [3, processInfo(3, "/other", "claude", "agent", "claude")],
+    ]);
+    const { tm } = setup({
+      infos,
+      deps: { reportPaneAttention: (report) => reports.push(report) },
+    });
+    await tm.openFromPreset(
+      {
+        type: "split",
+        direction: "row",
+        ratio: 0.5,
+        first: { type: "leaf" },
+        second: { type: "leaf" },
+      },
+      ["/repo", "/repo"],
+      { workspacePath: "/repo" },
+    );
+    await tm.openFromPreset({ type: "leaf" }, ["/other"], { workspacePath: "/other" });
+    await tm.init();
+    await flush();
+
+    const latest = (paneId: number) => reports.filter((r) => r.paneId === paneId).at(-1);
+    const [first, second, third] = [latest(1), latest(2), latest(3)];
+    expect(first?.tabKey).not.toBeNull();
+    expect(second?.tabKey).toBe(first?.tabKey);
+    expect(third?.tabKey).not.toBeNull();
+    expect(third?.tabKey).not.toBe(first?.tabKey);
+    tm.dispose();
+  });
+
   it("reports a plain shell pane as unknown with no agent", async () => {
     const reports: PaneAttentionReport[] = [];
     const infos = new Map([[1, processInfo(1, "/repo", "zsh", "idle-shell", null)]]);

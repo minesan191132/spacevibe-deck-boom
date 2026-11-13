@@ -57,8 +57,8 @@ A pane can `send` to, `read` and `wait` on the panes it opened and on the agent 
 tab, which are the ones you grouped beside it, and `close` only the panes it opened. It can `read`
 and `wait` on itself too, and `pane list` shows every pane in the window. A pane in another tab
 answers as if it did not exist. A pane that was itself opened through `deck` has no reach into its
-own tab: workers do not steer each other or their coordinator. A plain shell pane is never typed
-into: `send` needs an agent.
+own tab: workers do not steer each other or their coordinator. A plain shell pane in the tab is
+yours alone: it is never typed into, read or waited on.
 Exit codes: 0 done, 1 refused or failed, 2 usage error, 3 outside a Deck pane, 124 timed out.
 
 ### Waiting

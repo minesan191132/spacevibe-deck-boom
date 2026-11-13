@@ -488,6 +488,15 @@ describe("control router — pane list (ORC10)", () => {
     expect((await call("pane/list")).text).toMatch(/^8 .* team /m);
   });
 
+  it("does not offer a plain shell in the caller's tab as a teammate", async () => {
+    const { call, mirror } = await start(undefined, { panes: PANES });
+    mirror.report(7, { ...CLAUDE_IDLE, tabKey: 1 });
+    mirror.report(8, { ...CLAUDE_IDLE, tabKey: 1, agent: null, pid: null });
+    const { panes } = JSON.parse((await call("pane/list", { json: "1" })).text);
+    expect(panes.find((pane: { paneId: number }) => pane.paneId === 8).team).toBe(false);
+    expect((await call("pane/wait", { id: "8", for: "idle", timeout: "1" })).status).toBe(403);
+  });
+
   it("answers a wait on a teammate and refuses one on a pane in another tab", async () => {
     const { call, mirror } = await start(undefined, { panes: PANES });
     mirror.report(7, { ...CLAUDE_IDLE, tabKey: 1 });

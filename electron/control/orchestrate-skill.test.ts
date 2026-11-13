@@ -51,6 +51,8 @@ describe("ORCHESTRATE_SKILL", () => {
     expect(four.indexOf("deck pane list")).toBeGreaterThan(-1);
     expect(four.indexOf("deck pane list")).toBeLessThan(four.indexOf("deck pane open --cwd"));
     expect(four).toContain("`team`");
+    // A finished turn nobody opened yet reads `completed`; it is a free pane, not a busy one.
+    expect(four).toMatch(/`idle` is free, with attention `none` or `completed`/);
     expect(four).toContain("before you open a new pane");
     // The brief goes to an idle teammate with the same command it uses for a new pane.
     expect(four).toContain("deck pane send <pane id> --stdin");

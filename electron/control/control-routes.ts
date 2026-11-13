@@ -176,9 +176,10 @@ export function createControlRouter(deps: ControlRouterDeps): ControlRouter {
   // ORC26: the panes in the caller's own tab are its team. Read from the mirror at request time,
   // so a pane dragged to another tab leaves the team on its next report.
   const tabOf = (paneId: number): number | null => deps.mirror.get(paneId)?.tabKey ?? null;
+  // Only agent panes: a plain shell in the tab is the user's own scrollback and input.
   const sharesTab = (caller: number, target: number): boolean => {
     const tab = tabOf(caller);
-    return tab !== null && tab === tabOf(target);
+    return tab !== null && tab === tabOf(target) && deps.mirror.get(target)?.agent != null;
   };
   const openedBy = createOpenedBy({ sharesTab });
   const now = deps.now ?? Date.now;
@@ -233,8 +234,8 @@ export function createControlRouter(deps: ControlRouterDeps): ControlRouter {
             confidence: fields.confidence,
             cwd: pane.cwd,
             mine: openedBy.openedBy(paneId, pane.paneId),
-            // ORC26: a teammate is another pane in the caller's own tab, which the caller may
-            // send to when it is an agent. A pane the caller opened can be both.
+            // ORC26: a teammate is another agent pane in the caller's own tab. A pane the caller
+            // opened can be both.
             team: pane.paneId !== paneId && sharesTab(paneId, pane.paneId),
           };
         });

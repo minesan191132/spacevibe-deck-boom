@@ -44,7 +44,7 @@ Stop. Show the table and wait for the user's go in your own pane. Open no worktr
 
 The agent panes in your own tab are your team: the user grouped them beside you. Before you open anything, run \`deck pane list\`. A pane marked \`team\` shares your tab, and a pane marked \`mine\` is one you opened; you may \`send\`, \`read\` and \`wait\` on both. A pane marked \`-\` is not yours: leave it alone.
 
-- Give each \`ready\` task to an idle team pane running a suitable agent before you open a new pane. \`idle\` with attention \`none\` is free; \`working\`, or any attention, is taken, so wait for it or pick another. Read a team pane (\`deck pane read <id> --lines 40\`) before you send: one in the middle of another subject is the user's, so open a new pane for the task instead.
+- Give each \`ready\` task to an idle team pane running a suitable agent before you open a new pane. \`idle\` is free, with attention \`none\` or \`completed\` (a finished turn nobody has opened yet); \`working\`, or attention \`requested\`, \`warning\` or \`error\`, is taken, so wait for it or pick another. Read a team pane (\`deck pane read <id> --lines 40\`) before you send: one in the middle of another subject is the user's, so open a new pane for the task instead.
 - A team pane keeps its own folder (the cwd column). Give it a task only when that folder is where the task belongs. Two tasks in one folder must touch different files; otherwise the second gets its own worktree.
 - Open a new pane only for the tasks no idle team pane can take, and never more panes than that shortfall. Do not open a pane to do work a team pane could do.
 

@@ -152,8 +152,10 @@ gates are the named next round.
   membership from the mirror at every request, including the re-check inside a queued send, so a
   pane dragged to another tab leaves the team on its next report. A pane that was itself opened
   through `deck pane open` gets no team scope, so orchestration stays one level deep in main as
-  well as in the guide. `pane list` marks such a pane `team` (JSON `team: true`). `send` still
-  needs an agent pane (ORC23), so a user's plain shell in the same tab is never typed into.
+  well as in the guide. `pane list` marks such a pane `team` (JSON `team: true`). Only
+  agent panes count as teammates (the mirror names an agent), so a user's plain shell in the same
+  tab is never typed into, read or waited on. The one-level-deep record outlives the opener: a
+  worker whose coordinator closed stays a worker.
   Turned down: every pane of the window; team scope for workers too (a worker could redirect its
   siblings or its coordinator).
 

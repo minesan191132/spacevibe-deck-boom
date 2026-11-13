@@ -1249,8 +1249,9 @@ shadow.
   ([`strip-order.ts`](../src/lib/strip-order.ts)), and the strip has no notion of a project.
 - **DL-27.21** Every row's close closes what the row names. An agent row closes that agent, with
   ⌘W's contract: the tab goes with it only when that pane was its last, and a tab holding an
-  agent beside a plain shell keeps the shell. A row with no agent is a shell tab and closes the
-  tab. A project header's close closes every tab of the project, secondary worktrees included,
+  agent beside a plain shell keeps the shell. A shell beside other panes is a row of its own and
+  closes that pane by the same contract (2026-11-13); a row for a tab that is one bare shell
+  closes the tab. A project header's close closes every tab of the project, secondary worktrees included,
   and then takes the project off the rail; the two halves are one act. The header's close sits in
   the header's own last grid track (DL-27.27); an agent row's is the 16px trailing cell
   (DL-27.5). The hover wash stays neutral (DL-21.2), not `--red`: closing an agent is an everyday
