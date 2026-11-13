@@ -563,8 +563,11 @@ listener, the pane token and the renderer's own paths. Five things are easy to g
   and not only in the guide. A target outside the scope answers like a missing pane. A pane
   sending to or closing itself gets the same status and code with its own message. The record
   dies with either pane. `pane open` splits the new pane into the caller's tab through
-  `launchAgentAtTarget` (a `split` target with an explicit `cwd`), the launch page's one seam,
-  and falls back to a tab only when the caller's tab cannot take a split or `--tab` asked for one. The shim passes `--noproxy '*'` for the reason hook posts do.
+  `launchAgentAtTarget` (a `split` target with an explicit `cwd` and `quiet`), the launch page's one
+  seam, and falls back to a tab only when the caller's tab cannot take a split or `--tab` asked
+  for one. `quiet` is `keepActive` on `dockNewPaneAt`: a new pane otherwise becomes the tab's
+  active pane even with `focus: false`, which moves the rail's focused row and where pane
+  chords land while DOM focus stays with the coordinator. The shim passes `--noproxy '*'` for the reason hook posts do.
 - **There is one typing path.** `send` and `open --prompt` both end in
   [`injectIntoPane`](../../src/terminal/tab-manager.ts), the Prompt Board's
   paste-then-gated-Enter, with two stricter options: `submitDelayMs` (500 ms, so the gate
