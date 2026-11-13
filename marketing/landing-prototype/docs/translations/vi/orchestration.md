@@ -1,5 +1,5 @@
 ---
-translated-from: a467e4d3
+translated-from: c01b9ec8
 ---
 
 # Điều phối agent
