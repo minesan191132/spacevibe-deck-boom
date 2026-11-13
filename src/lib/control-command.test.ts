@@ -18,6 +18,7 @@ const COMMAND = {
   expectedAgent: null,
   lines: 40,
   force: null,
+  newTab: null,
   deadline: 1_700_000_015_000,
 };
 
@@ -43,6 +44,7 @@ describe("parseControlCommand", () => {
     ["a pane id of zero", { paneId: 0 }],
     ["a request id with a control character", { requestId: "a\u0007b" }],
     ["a non-boolean force", { force: 1 }],
+    ["a non-boolean newTab", { newTab: "yes" }],
     ["a numeric agent", { agent: 5 }],
     ["a deadline of zero", { deadline: 0 }],
     ["a fractional deadline", { deadline: 1.5 }],

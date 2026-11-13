@@ -64,6 +64,15 @@ export interface RailCardShell {
 
 export type RailCardEntry = RailCardPane | RailCardShell;
 
+/**
+ * The pane a row names: an agent row's, or a shell row that is one pane of a tab holding other
+ * panes. Null for a shell-only tab's own row, which names the tab. Every surface that focuses or
+ * closes a row reads this, so a pane row never falls through to its tab.
+ */
+export function entryPaneId(entry: RailCardEntry): number | null {
+  return entry.kind === "agent" ? entry.paneId : (entry.paneId ?? null);
+}
+
 export interface RailWorktreeGroup {
   /** Worktree path; unique within a repository. */
   readonly key: string;

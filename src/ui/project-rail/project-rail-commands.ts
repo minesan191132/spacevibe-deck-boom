@@ -6,7 +6,7 @@
  */
 import { writeText } from "../../host/shell-host";
 import { stageLauncherEnabled } from "../../launcher/stage-launcher-enabled";
-import { subjectOf } from "../agent-rail-card-model";
+import { entryPaneId, subjectOf } from "../agent-rail-card-model";
 import type { RailItem } from "../rail-view-model";
 import { actionGroups, type CardActions } from "../worktree-card-menus";
 import { archiveItem, togglePin, unarchiveItem } from "./project-rail-state";
@@ -58,8 +58,9 @@ export function rowCommands(item: RailItem, deps: RailRowDeps, archived = false)
     archive: archived ? () => unarchiveItem(item.id) : () => archiveItem(item.id),
     archived,
     close: () => {
-      if (entry.kind === "agent") {
-        deps.onClosePane(entry.tabIndex, entry.paneId);
+      const paneId = entryPaneId(entry);
+      if (paneId !== null) {
+        deps.onClosePane(entry.tabIndex, paneId);
       } else {
         deps.onCloseTab(entry.tabIndex);
       }

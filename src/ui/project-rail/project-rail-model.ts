@@ -2,6 +2,7 @@
  * Pure helpers of the project-first rail's markup: what a row says in words, how a project
  * is initialled, and which host callback a row's press raises.
  */
+import { entryPaneId } from "../agent-rail-card-model";
 import type { RailItem, RailStatus } from "../rail-view-model";
 
 /**
@@ -59,8 +60,9 @@ export interface RailSelection {
  */
 export function selectRailItem(item: Pick<RailItem, "entry">, selection: RailSelection): void {
   const { entry } = item;
-  if (entry.kind === "agent") {
-    selection.onFocusPane(entry.tabIndex, entry.paneId);
+  const paneId = entryPaneId(entry);
+  if (paneId !== null) {
+    selection.onFocusPane(entry.tabIndex, paneId);
   } else {
     selection.onSelectTab(entry.tabIndex);
   }
@@ -69,5 +71,8 @@ export function selectRailItem(item: Pick<RailItem, "entry">, selection: RailSel
 /** The row that holds the window's keyboard: the focused pane, or the active shell tab. */
 export function isRailItemFocused(item: Pick<RailItem, "entry">): boolean {
   const { entry } = item;
-  return entry.kind === "agent" ? entry.focused : entry.active;
+  if (entry.kind === "agent") {
+    return entry.focused;
+  }
+  return entry.paneId === undefined ? entry.active : entry.focused === true;
 }

@@ -334,6 +334,25 @@ describe("rename", () => {
     expect(document.activeElement).toBe(row("pane:21"));
   });
 
+  it("leaves Enter to an input method that is composing, then commits on the plain Enter", async () => {
+    const onRenameTab = vi.fn();
+    mount({ onRenameTab });
+    await settle();
+
+    press(row("pane:21"), "F2");
+    type("xin chà");
+    act(() => {
+      input()?.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true }),
+      );
+    });
+    expect(onRenameTab).not.toHaveBeenCalled();
+    expect(input()).not.toBeNull();
+
+    press(input(), "Enter");
+    expect(onRenameTab).toHaveBeenCalledExactlyOnceWith(1, "xin chà");
+  });
+
   it("cancels on Esc without the key reaching anything above the field", async () => {
     const onRenameTab = vi.fn();
     const seen = vi.fn();

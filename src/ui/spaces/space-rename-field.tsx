@@ -23,6 +23,8 @@ export interface SpaceRenameFieldProps {
 
 export function SpaceRenameField(props: SpaceRenameFieldProps) {
   const field = useRef<HTMLInputElement>(null);
+  /** The name the field opened with, so the late re-select can tell "nothing typed yet". */
+  const opened = useRef(props.initial);
   /** Enter, Esc and the blur that follows them all end the edit; only the first counts. */
   const finished = useRef(false);
   useEffect(() => {
@@ -33,7 +35,7 @@ export function SpaceRenameField(props: SpaceRenameFieldProps) {
     // after the mount and collapse the selection to a caret), which leaves the old name in front
     // of what is typed. Select once more on the next frame, only while nothing was typed.
     const frame = requestAnimationFrame(() => {
-      if (input !== null && input.value === props.initial && document.activeElement === input) {
+      if (input !== null && input.value === opened.current && document.activeElement === input) {
         input.select();
       }
     });
