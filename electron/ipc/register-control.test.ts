@@ -22,6 +22,7 @@ const REPORT = {
   confidence: "explicit",
   agent: "claude",
   pid: 4242,
+  tabKey: 3,
 };
 
 function report(payload: unknown): unknown {
@@ -58,8 +59,16 @@ describe("registerControl — pane_attention_report", () => {
       confidence: "explicit",
       agent: "claude",
       pid: 4242,
+      tabKey: 3,
       reportedAt: 1000,
     });
+  });
+
+  it("refuses a tab key that is not a positive integer, and accepts a pane in no tab", () => {
+    expect(() => report({ ...REPORT, tabKey: 0 })).toThrow(TypeError);
+    expect(() => report({ ...REPORT, tabKey: "1" })).toThrow(TypeError);
+    expect(report({ ...REPORT, tabKey: null })).toBe(true);
+    expect(mirror.get(12)?.tabKey).toBeNull();
   });
 
   it("refuses a pane the window does not own, and keeps nothing", () => {

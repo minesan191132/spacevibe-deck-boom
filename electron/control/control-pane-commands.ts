@@ -95,7 +95,7 @@ const ERROR_TEXT: Readonly<Record<string, (pane: number) => string>> = {
   "empty-text": () => "the text is empty",
   "not-closed": (pane) => `pane ${pane} was not closed`,
   "unknown-agent": () => "that agent is not enabled or not installed",
-  "spawn-failed": () => "the tab could not be opened",
+  "spawn-failed": () => "the pane could not be opened",
   "renderer-timeout": () => "the Deck window did not answer in time",
   "window-gone": () => "the pane's window is gone",
   aborted: () => "the call was cancelled",
@@ -266,6 +266,8 @@ export function createPaneCommands(deps: PaneCommandDeps): Readonly<Record<strin
           cwd,
           agent,
           name: rawName === null ? null : rawName.trim(),
+          // ORC11: the new pane splits into the caller's tab unless `--tab` asked for its own.
+          newTab: args.get("tab") === "1",
         }),
         timeoutMs: OPEN_BUDGET_MS,
         signal,

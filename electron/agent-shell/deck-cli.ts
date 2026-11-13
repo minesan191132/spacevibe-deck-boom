@@ -108,7 +108,7 @@ usage_line() {
     'status') printf '%s\\n' 'status' ;;
     'worktree create') printf '%s\\n' 'worktree create --repo <path> --branch <name> [--dest <path>]' ;;
     'pane list') printf '%s\\n' 'pane list' ;;
-    'pane open') printf '%s\\n' 'pane open --cwd <path> --agent <id> [--prompt <text>] [--name <label>]' ;;
+    'pane open') printf '%s\\n' 'pane open --cwd <path> --agent <id> [--prompt <text>] [--name <label>] [--tab]' ;;
     'pane send') printf '%s\\n' 'pane send <id> [--no-submit] (<text> | --stdin)' ;;
     'pane read') printf '%s\\n' 'pane read <id> [--lines <n>] [--envelope]' ;;
     'pane wait') printf '%s\\n' 'pane wait <id> --for idle|needs-you|exited|turn [--timeout <s>]' ;;
@@ -121,9 +121,9 @@ describe() {
   case $1 in
     'status') printf '%s\\n' 'Show the Deck version and this pane, with the window it lives in.' ;;
     'worktree create') printf '%s\\n' 'Run git worktree add on a new branch and print the path. --dest defaults to a folder named after the branch, next to the repository.' ;;
-    'pane list') printf '%s\\n' 'List the panes in this window with their agent, phase and attention.' ;;
-    'pane open') printf '%s\\n' 'Open a new tab with an agent at --cwd and print the new pane id. --prompt is sent once the agent first reads idle.' ;;
-    'pane send') printf '%s\\n' 'Paste text into this pane or a pane you opened, then press Enter once the agent is idle. --no-submit only pastes. --stdin reads the text from standard input. Put -- before text that starts with a dash.' ;;
+    'pane list') printf '%s\\n' 'List the panes in this window with their agent, phase and attention. Panes marked team share your tab: send them work instead of opening new ones.' ;;
+    'pane open') printf '%s\\n' 'Open an agent at --cwd as a new pane in the tab of this pane and print the new pane id. --tab opens a tab of its own instead; --name labels that tab. --prompt is sent once the agent first reads idle.' ;;
+    'pane send') printf '%s\\n' 'Paste text into a pane you opened or an agent pane in the same tab as this one, then press Enter once the agent is idle. --no-submit only pastes. --stdin reads the text from standard input. Put -- before text that starts with a dash.' ;;
     'pane read') printf '%s\\n' 'Print the last --lines lines (default 200, at most 2000) of a pane. --envelope prints the last worker envelope instead.' ;;
     'pane wait') printf '%s\\n' 'Block until the pane is idle, needs you or has exited. turn waits for any of the three, the end of a turn one way or another. Exits 124 after --timeout seconds (default 600, at most 3600).' ;;
     'pane close') printf '%s\\n' 'Close a pane you opened. A pane whose agent is working needs --force.' ;;
@@ -322,9 +322,11 @@ cmd_pane_open() {
   has_prompt=0
   name=
   has_name=0
+  new_tab=0
   while [ $# -gt 0 ]; do
     case $1 in
       --json) json=1; shift ;;
+      --tab) new_tab=1; shift ;;
       --cwd) need_value 'pane open' "$@"; cwd=$2; shift 2 ;;
       --agent) need_value 'pane open' "$@"; agent=$2; shift 2 ;;
       --prompt) need_value 'pane open' "$@"; prompt=$2; has_prompt=1; shift 2 ;;
@@ -337,6 +339,7 @@ cmd_pane_open() {
   set -- --data-urlencode "cwd=$(absolute "$cwd")" --data-urlencode "agent=$agent"
   if [ "$has_prompt" = 1 ]; then set -- "$@" --data-urlencode "prompt=$prompt"; fi
   if [ "$has_name" = 1 ]; then set -- "$@" --data-urlencode "name=$name"; fi
+  if [ "$new_tab" = 1 ]; then set -- "$@" --data-urlencode 'tab=1'; fi
   run pane/open "$@"
 }
 

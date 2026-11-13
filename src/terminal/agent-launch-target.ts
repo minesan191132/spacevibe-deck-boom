@@ -13,6 +13,12 @@ export type AgentLaunchTarget =
       readonly workspacePath: string;
       readonly tabKey: number;
       readonly paneId: number;
+      /**
+       * The folder the new pane starts in, when it is not the target pane's own: the in-pane
+       * `deck pane open` splits a worker for another worktree into the coordinator's tab.
+       * Absent = the target pane's live folder, which is what every page launch wants.
+       */
+      readonly cwd?: string;
     }
   | { readonly kind: "first-pane"; readonly workspacePath: string }
   /**

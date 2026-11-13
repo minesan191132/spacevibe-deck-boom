@@ -35,6 +35,7 @@ const CLAUDE_IDLE: Report = {
   confidence: "explicit",
   agent: "claude",
   pid: 4242,
+  tabKey: null,
 };
 const CLAUDE_WORKING: Report = {
   ...CLAUDE_IDLE,
@@ -442,6 +443,7 @@ describe("control router — pane list (ORC10)", () => {
           confidence: "explicit",
           cwd: "/work/app",
           mine: false,
+          team: false,
         },
         {
           paneId: 8,
@@ -451,6 +453,7 @@ describe("control router — pane list (ORC10)", () => {
           confidence: "explicit",
           cwd: null,
           mine: true,
+          team: false,
         },
         {
           paneId: 9,
@@ -460,11 +463,38 @@ describe("control router — pane list (ORC10)", () => {
           confidence: "unknown",
           cwd: "/work/other",
           mine: false,
+          team: false,
         },
       ],
     });
     expect(panesOf).toHaveBeenCalledTimes(1);
     expect(panesOf).toHaveBeenCalledWith("main");
+  });
+
+  it("marks the panes of the caller's own tab as team, and only those (ORC26)", async () => {
+    const { call, mirror } = await start(undefined, { panes: PANES });
+    mirror.report(7, { ...CLAUDE_IDLE, tabKey: 1 });
+    mirror.report(8, { ...CLAUDE_IDLE, tabKey: 1, agent: "codex" });
+    mirror.report(9, { ...CLAUDE_IDLE, tabKey: 2 });
+    const { panes } = JSON.parse((await call("pane/list", { json: "1" })).text);
+    expect(
+      panes.map((pane: { paneId: number; team: boolean }) => [pane.paneId, pane.team]),
+    ).toEqual([
+      [7, false],
+      [8, true],
+      [9, false],
+    ]);
+    expect((await call("pane/list")).text).toContain("8  codex");
+    expect((await call("pane/list")).text).toMatch(/^8 .* team /m);
+  });
+
+  it("answers a wait on a teammate and refuses one on a pane in another tab", async () => {
+    const { call, mirror } = await start(undefined, { panes: PANES });
+    mirror.report(7, { ...CLAUDE_IDLE, tabKey: 1 });
+    mirror.report(8, { ...CLAUDE_IDLE, tabKey: 1, agent: "codex" });
+    mirror.report(9, { ...CLAUDE_IDLE, tabKey: 2 });
+    expect((await call("pane/wait", { id: "8", for: "idle", timeout: "1" })).status).toBe(200);
+    expect((await call("pane/wait", { id: "9", for: "idle", timeout: "1" })).status).toBe(403);
   });
 
   it("prints one aligned line per pane in text form", async () => {

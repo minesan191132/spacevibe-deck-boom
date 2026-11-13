@@ -30,6 +30,8 @@ export interface PaneReportInput {
   readonly agent: string | null;
   /** The agent's process id; only meaningful while `agent` is set. */
   readonly pid: number | null;
+  /** The tab the pane sits in, so main can tell teammates apart; null for a pane in none. */
+  readonly tabKey: number | null;
 }
 
 export interface PaneAttentionReporter {
@@ -52,6 +54,7 @@ function reportOf(input: PaneReportInput): PaneAttentionReport {
     confidence: snapshot?.phaseConfidence ?? "unknown",
     agent: input.agent,
     pid: input.agent === null ? null : input.pid,
+    tabKey: input.tabKey,
   };
 }
 
@@ -62,7 +65,8 @@ function same(a: PaneAttentionReport, b: PaneAttentionReport): boolean {
     a.source === b.source &&
     a.confidence === b.confidence &&
     a.agent === b.agent &&
-    a.pid === b.pid
+    a.pid === b.pid &&
+    a.tabKey === b.tabKey
   );
 }
 

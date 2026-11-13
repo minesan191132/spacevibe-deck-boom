@@ -52,6 +52,40 @@ describe("SpaceRenameField", () => {
     expect(input.maxLength).toBe(MAX_TAB_NAME_LENGTH);
   });
 
+  it("leaves Enter and Esc to an input method that is composing", () => {
+    const { input, type, onCommit, onCancel } = mount("");
+    type("xin chà");
+    act(() => {
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true }),
+      );
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", keyCode: 229, bubbles: true }),
+      );
+    });
+    expect(onCommit).not.toHaveBeenCalled();
+    expect(onCancel).not.toHaveBeenCalled();
+    act(() => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    expect(onCommit).toHaveBeenCalledWith("xin chà");
+  });
+
+  it("selects the whole name again on the next frame while nothing was typed", async () => {
+    const { input } = mount("Terminal");
+    input.setSelectionRange(1, 1);
+    await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+    expect([input.selectionStart, input.selectionEnd]).toEqual([0, 8]);
+  });
+
+  it("does not select again over what the user already typed", async () => {
+    const { input, type } = mount("Terminal");
+    type("x");
+    input.setSelectionRange(1, 1);
+    await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+    expect([input.selectionStart, input.selectionEnd]).toEqual([1, 1]);
+  });
+
   it("commits the trimmed text on Enter", () => {
     const { type, key, onCommit, onCancel } = mount();
     type("  scroll fix ");

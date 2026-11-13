@@ -5,6 +5,11 @@ import { MAX_TAB_NAME_LENGTH } from "../../terminal/tabs-store";
  * The in-place rename field every space surface shares (DL-35.3): Enter saves,
  * Esc cancels, an empty name commits `null` — back to the default label. Blur
  * saves, so pressing elsewhere never loses a typed name.
+ *
+ * An input method (Vietnamese Telex or VNI, Chinese, Japanese) owns Enter and Esc while it is
+ * composing: they confirm or cancel the composed syllable, not the rename. Reading them as ours
+ * ended the edit mid-word and kept the half-written text, so a key pressed during composition is
+ * left to the input method.
  */
 export interface SpaceRenameFieldProps {
   /** The current name; empty while the space is unnamed. */
@@ -21,8 +26,18 @@ export function SpaceRenameField(props: SpaceRenameFieldProps) {
   /** Enter, Esc and the blur that follows them all end the edit; only the first counts. */
   const finished = useRef(false);
   useEffect(() => {
-    field.current?.focus();
-    field.current?.select();
+    const input = field.current;
+    input?.focus();
+    input?.select();
+    // The double-click that opened this field can still be settling (its last mouse events land
+    // after the mount and collapse the selection to a caret), which leaves the old name in front
+    // of what is typed. Select once more on the next frame, only while nothing was typed.
+    const frame = requestAnimationFrame(() => {
+      if (input !== null && input.value === props.initial && document.activeElement === input) {
+        input.select();
+      }
+    });
+    return () => cancelAnimationFrame(frame);
   }, []);
   const finish = (commit: boolean): void => {
     if (finished.current) return;
@@ -48,6 +63,8 @@ export function SpaceRenameField(props: SpaceRenameFieldProps) {
       onPointerDown={(event) => event.stopPropagation()}
       onKeyDown={(event) => {
         event.stopPropagation();
+        // 229 is the key code a browser reports for a key an input method handled.
+        if (event.isComposing || event.keyCode === 229) return;
         if (event.key === "Enter") finish(true);
         else if (event.key === "Escape") finish(false);
       }}

@@ -7,6 +7,7 @@ import { settings } from "../settings/settings-store";
 import { DEFAULT_SETTINGS } from "../settings/settings-schema";
 import { initializeDesktopEnvironment, resetDesktopEnvironmentForTests } from "../lib/platform";
 import { activeTabIndex, tabViews } from "./tabs-store";
+import { detectedAgents } from "./agent-detection-store";
 import { freshWindowFocusController, processInfo, setupControllable } from "./tab-manager.fixtures";
 
 vi.mock("../lib/native-notification", () => ({
@@ -59,6 +60,8 @@ beforeEach(() => {
   dialog.ask.mockResolvedValue(false);
   probe.ensureAgentsDetected.mockReset();
   probe.ensureAgentsDetected.mockResolvedValue([CODEX]);
+  // The real probe publishes what it finds here, and a split launches through that cache.
+  detectedAgents.value = [CODEX];
 });
 
 afterEach(() => {
@@ -89,6 +92,7 @@ function command(
     expectedAgent: null,
     lines: null,
     force: null,
+    newTab: null,
     deadline: null,
     ...used,
   };
@@ -144,6 +148,42 @@ describe("control commands in the tab manager — open (ORC11)", () => {
     ]);
     expect(tabViews.value).toHaveLength(1);
     expect(tabViews.value[0]).toMatchObject({ name: "T1", workspacePath: "/work/app-t1" });
+    m.tm.dispose();
+  });
+
+  it("splits the agent into the caller's own tab by default, so workers stay in one space", async () => {
+    const infos = new Map([[1, codexPane(1)]]);
+    const m = await mount(infos);
+    await openCodexPane(m);
+    m.pty.writes.length = 0;
+
+    m.push(command("open", 1, { cwd: "/work/app-t1", agent: "codex" }));
+    await m.tick(3000);
+
+    expect(m.replies).toHaveLength(1);
+    expect(m.replies[0]).toMatchObject({ ok: true, error: null });
+    const paneId = m.replies[0].paneId as number;
+    expect(paneId).not.toBe(1);
+    expect(tabViews.value).toHaveLength(1);
+    expect(tabViews.value[0].panes?.map((pane) => pane.paneId).sort()).toEqual([1, paneId]);
+    expect(m.pty.sessions.get(paneId)?.cwd).toBe("/work/app-t1");
+    expect(
+      m.pty.writes.some((write) => write.id === paneId && write.data.startsWith("codex")),
+    ).toBe(true);
+    m.tm.dispose();
+  });
+
+  it("opens a tab of its own when asked with newTab, as the command always did", async () => {
+    const infos = new Map([[1, codexPane(1)]]);
+    const m = await mount(infos);
+    await openCodexPane(m);
+
+    m.push(command("open", 1, { cwd: "/work/app-t1", agent: "codex", newTab: true }));
+    await m.tick(3000);
+
+    expect(m.replies[0]).toMatchObject({ ok: true, error: null });
+    expect(tabViews.value).toHaveLength(2);
+    expect(tabViews.value[0].panes).toHaveLength(1);
     m.tm.dispose();
   });
 

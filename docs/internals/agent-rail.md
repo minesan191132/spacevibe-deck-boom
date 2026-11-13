@@ -16,9 +16,14 @@ the stored `railOrder`. The clock is injected; nothing in it calls `Date.now`. I
 `buildRail` from [`repository-model.ts`](../../src/repositories/repository-model.ts) for
 grouping rather than regrouping on its own.
 
-- **Every open tab produces a row.** The rail is the sidebar's only list. Shell panes and
-  panes with no recognised agent are dropped from a tab's agent rows in `paneRows` and
-  nowhere else.
+- **Every open tab produces a row, and every pane in use produces one.** The rail is the
+  sidebar's only list. Shell panes and panes with no recognised agent are dropped from a
+  tab's agent rows in `paneRows` and nowhere else, so every fold (state, sentence, counts,
+  the attention list, avatars) sees agents only. They come back as `RailTabRow.shellPanes`,
+  which `buildCardEntries` turns into `shell` entries carrying a `paneId`, interleaved with the
+  agents in pane order. A tab that is one bare shell pane stays the single tab row; a tab with
+  an agent in it, or split into several panes, lists each shell pane, and its ✕ closes that pane
+  under the close model below. Add a fold over `shellPanes` and a shell starts speaking for a tab.
 - **A cluster is a repository, keyed by its `--git-common-dir`,** so every worktree of one
   repository folds into one cluster. A folder git does not know is a `plain:<path>` cluster,
   and so is a folder inside a repository rooted above it: the
@@ -253,7 +258,8 @@ The control closes the thing its row names ([`close-coordinator.ts`](../../src/t
 - An agent row's ✕ closes that **pane**, with ⌘W's own contract: the tab follows only when
   the pane was its last, decided from `manager.paneCount()`, never from the rail's agent-row
   count. A tab holding one agent beside a plain shell survives that agent's close.
-- A row with no agent is a shell tab and closes the **tab**.
+- A row with no agent is a shell tab and closes the **tab**; a shell row that names a pane of a
+  tab holding other panes closes that **pane**, by the same contract as an agent row.
 - A live project header's ✕ closes **every tab of the repository**, secondary worktrees
   included, under one busy dialog, and only then drops the project's history entries.
   `closeTabs` pins entries by identity before the first dispose and answers `false` on a

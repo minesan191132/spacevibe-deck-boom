@@ -658,6 +658,10 @@ export function createTabManager(
     activeTabIndex.value = active;
     // Every path that changes the tracker ends here, so this one call keeps main's mirror
     // current; the reporter sends only what changed.
+    const tabKeyOfPane = new Map<number, number>();
+    for (const tab of tabs) {
+      for (const id of tab.manager.paneIds()) tabKeyOfPane.set(id, tab.key);
+    }
     paneReporter.sync(
       live.map((id) => {
         const info = poller.infoFor(id);
@@ -668,6 +672,7 @@ export function createTabManager(
           snapshot: tracker.snapshot(id),
           agent,
           pid: typeof pid === "number" && Number.isSafeInteger(pid) && pid > 0 ? pid : null,
+          tabKey: tabKeyOfPane.get(id) ?? null,
         };
       }),
     );
@@ -1400,8 +1405,9 @@ export function createTabManager(
   }
 
   /**
-   * The in-pane `deck pane open` (ORC11): one new tab at `cwd` running `agentId`, built from the
-   * intent the Open board builds for a workspace and an agent, then selected like any other open.
+   * The in-pane `deck pane open` (ORC11): one new pane at `cwd` running `agentId`, split into the
+   * caller's tab by default, else one new tab built from the intent the Open board builds for a
+   * workspace and an agent, then selected like any other open.
    *
    * The agent is checked here, with the filter the pickers use, because `materialize` given an
    * unknown or disabled agent resolves no command and quietly opens a bare shell, which a caller
@@ -1412,6 +1418,8 @@ export function createTabManager(
     readonly cwd: string;
     readonly agent: string;
     readonly name: string | null;
+    readonly callerPaneId: number;
+    readonly newTab: boolean;
   }): Promise<OpenAgentTabResult> {
     const customAgents = settings.value.customAgents;
     const detected = await ensureAgentsDetected(probeNames(customAgents));
@@ -1420,6 +1428,26 @@ export function createTabManager(
     );
     if (!usable) {
       return { ok: false, error: "unknown-agent" };
+    }
+    // ORC11: the worker joins the caller's tab, so the agents the user grouped stay one space
+    // instead of every `deck pane open` adding a tab. It goes through the launch page's own split
+    // path (one materialization seam, R4), with the folder named by the caller. A caller whose tab
+    // cannot take a split (no workspace, a pane that is gone or moving) falls back to a tab.
+    const owner = input.newTab ? undefined : ownerOf(input.callerPaneId);
+    if (owner !== undefined && owner.workspacePath !== null) {
+      const result = await launchAgentAtTarget(
+        {
+          kind: "split",
+          workspacePath: owner.workspacePath,
+          tabKey: owner.key,
+          paneId: input.callerPaneId,
+          cwd: input.cwd,
+        },
+        input.agent,
+        () => true,
+      );
+      if (result.kind === "spawned") return { ok: true, paneId: result.receipt.paneId };
+      // A split that did not land (the tab changed under it) is retried as a tab of its own.
     }
     const name = normalizeTabName(input.name);
     const receipt = await materializePane({
@@ -1533,7 +1561,7 @@ export function createTabManager(
         environment.platform,
       )?.kind === "split";
     if (!valid() || owner === undefined) return null;
-    const cwd = await freshCwd(target.paneId, pty);
+    const cwd = target.cwd ?? (await freshCwd(target.paneId, pty));
     if (!valid()) return null;
     if (!cwd?.trim()) throw new LaunchPageMessage("Could not read the target folder. Try again.");
     // The captured target decides the FOLDER; the tab's geometry decides the

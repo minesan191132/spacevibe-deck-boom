@@ -27,10 +27,12 @@ lines of text. Add `--json` to any command for one JSON object instead.
 In a pane running an agent, ask it to run `deck skill orchestrate`, follow the guide it prints,
 and then describe the job. The guide is built into Deck, so it always matches your version. The
 agent splits the job into tasks, prints them in a table with their dependencies, and stops. Nothing
-opens until you say go, and you can change the plan first. After your go, it creates a worktree and
-a branch for each task and opens a worker there, as a new tab running the agent you named. Each
-worker shows in the rail like any other agent, and Deck moves focus to each new tab as it opens.
-The coordinator waits for a worker's turn to end, reads the result, runs the checks itself and
+opens until you say go, and you can change the plan first. After your go, it first looks at the
+panes in its own tab: an agent you already dragged in beside it, sitting idle, takes a task
+instead of a new pane being opened. For a task nobody there can take, it creates a worktree and a
+branch and opens a worker there as a new pane in the same tab, running the agent you named, so
+your agents stay one space rather than a tab each. Each worker shows in the rail like any other
+agent, and Deck leaves your focus where it was. The coordinator waits for a worker's turn to end, reads the result, runs the checks itself and
 starts the tasks that were waiting on it. A worker that is blocked, or that asks a question, goes
 to you: the guide has the coordinator pass it on instead of answering. At the end it lists the
 branches and worktrees, and you merge them.
@@ -43,16 +45,20 @@ The guide keeps orchestration one level deep: it tells workers not to open worke
 | --- | --- | --- |
 | `deck status` | Shows the Deck version, this pane, its window, and whether it can open panes. | |
 | `deck worktree create --repo <path> --branch <name>` | Creates a git worktree on a new branch and prints its path. | `--dest <path>` picks the folder. Without it the folder is named after the branch, `/` turned into `-`, beside the repository. It never overwrites a branch or a folder. |
-| `deck pane list` | Lists the panes in this window with agent, phase, attention and confidence. | Panes this pane opened are marked. A `working` pane with confidence `inferred` has not reported for two minutes: read it before waiting longer. |
-| `deck pane open --cwd <path> --agent <id>` | Opens a new tab with an agent in that folder and prints the new pane id. | `--agent` is the first word of the agent's launch command in [Built-in agents](agents.md#built-in-agents), such as `claude`, `codex` or `opencode`; the agent must be installed and turned on. `--name <label>` names the tab. Focus moves to the new tab. `--prompt <text>` also sends a first message: see [First-run questions](#first-run-questions). |
+| `deck pane list` | Lists the panes in this window with agent, phase, attention and confidence. | Panes this pane opened are marked `mine`, and the other panes in its own tab `team`: it may send to those. A `working` pane with confidence `inferred` has not reported for two minutes: read it before waiting longer. |
+| `deck pane open --cwd <path> --agent <id>` | Opens an agent in that folder as a new pane in the tab of the pane that ran it, and prints the new pane id. | `--agent` is the first word of the agent's launch command in [Built-in agents](agents.md#built-in-agents), such as `claude`, `codex` or `opencode`; the agent must be installed and turned on. Focus stays where it was. `--tab` opens a tab of its own instead, and `--name <label>` names that tab. `--prompt <text>` also sends a first message: see [First-run questions](#first-run-questions). |
 | `deck pane send <id> <text>` | Types text into a pane and presses Enter once its agent is idle. | `--stdin` reads the text from standard input. `--no-submit` types without Enter. Put `--` before text that starts with a dash. |
 | `deck pane read <id>` | Prints the end of a pane's scrollback as plain text. | `--lines <n>` sets how many: 200 by default, at most 2000. `--envelope` prints the last complete [envelope](#envelopes) as JSON, or `none`. |
 | `deck pane wait <id> --for <state>` | Waits until the pane reaches a state, then prints it. | `idle`, `needs-you`, `exited` or `turn`: see [Waiting](#waiting). `--timeout <s>` is 600 by default, at most 3600. |
 | `deck pane close <id>` | Closes a pane this pane opened. | `--force` closes without asking: see [Closing](#closing). |
 | `deck skill orchestrate` | Prints the orchestration guide for a coordinator. | |
 
-A pane can `send` to and `close` only the panes it opened. It can `read` and `wait` on itself too,
-and `pane list` shows every pane in the window. Any other pane answers as if it did not exist.
+A pane can `send` to, `read` and `wait` on the panes it opened and on the agent panes in its own
+tab, which are the ones you grouped beside it, and `close` only the panes it opened. It can `read`
+and `wait` on itself too, and `pane list` shows every pane in the window. A pane in another tab
+answers as if it did not exist. A pane that was itself opened through `deck` has no reach into its
+own tab: workers do not steer each other or their coordinator. A plain shell pane is never typed
+into: `send` needs an agent.
 Exit codes: 0 done, 1 refused or failed, 2 usage error, 3 outside a Deck pane, 124 timed out.
 
 ### Waiting
@@ -144,7 +150,7 @@ Use `--prompt` only for an agent you know asks nothing on first run.
   scheduler of its own.
 - **Enforce the guide.** Waiting for your go, one level of depth and passing a worker's questions
   to you are in the guide the coordinator follows. Deck does not check them, and a coordinator can
-  type into any worker it opened.
-- **Adopt your panes.** A coordinator controls only the panes it opened itself, never one you
-  started.
+  type into any worker it opened or any agent in its tab.
+- **Reach beyond its tab.** A coordinator controls the panes it opened and the agent panes you
+  grouped into its own tab, never a pane in another tab, and it never closes one you started.
 - **Run outside a Deck pane**, or in PowerShell or `cmd` on Windows.

@@ -173,7 +173,14 @@ function claimedPane(request: http.IncomingMessage): string {
 }
 
 export function createControlRouter(deps: ControlRouterDeps): ControlRouter {
-  const openedBy = createOpenedBy();
+  // ORC26: the panes in the caller's own tab are its team. Read from the mirror at request time,
+  // so a pane dragged to another tab leaves the team on its next report.
+  const tabOf = (paneId: number): number | null => deps.mirror.get(paneId)?.tabKey ?? null;
+  const sharesTab = (caller: number, target: number): boolean => {
+    const tab = tabOf(caller);
+    return tab !== null && tab === tabOf(target);
+  };
+  const openedBy = createOpenedBy({ sharesTab });
   const now = deps.now ?? Date.now;
   /**
    * The pane's report revision and the time of its latest send. An `idle` or `turn` wait needs a
@@ -226,6 +233,9 @@ export function createControlRouter(deps: ControlRouterDeps): ControlRouter {
             confidence: fields.confidence,
             cwd: pane.cwd,
             mine: openedBy.openedBy(paneId, pane.paneId),
+            // ORC26: a teammate is another pane in the caller's own tab, which the caller may
+            // send to when it is an agent. A pane the caller opened can be both.
+            team: pane.paneId !== paneId && sharesTab(paneId, pane.paneId),
           };
         });
       const text =
@@ -238,7 +248,7 @@ export function createControlRouter(deps: ControlRouterDeps): ControlRouter {
                 pane.phase,
                 pane.attention,
                 pane.confidence,
-                pane.mine ? "mine" : "-",
+                pane.mine ? "mine" : pane.team ? "team" : "-",
                 pane.cwd === null ? "-" : printable(pane.cwd),
               ]),
             );

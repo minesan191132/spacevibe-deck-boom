@@ -63,6 +63,11 @@ Items 1–5 were decided in chat after the scout; 6–14 are the defaults the sp
    pane (`read` and `wait` only) and panes the caller opened through `deck pane open`.
    - Turned down: any pane in the window (a worker could type into the user's pane); explicit
      adoption of a user-started pane (`--any`), kept as a later addition.
+   - **Amended 2026-11-13 (owner: "when I drag panes together, the main AI should hand them
+     tasks, not open new ones"):** the coordinator's own tab is its team. See ORC26. Turned
+     down: a `--any` flag (any pane in the window is still a stranger); an explicit
+     `deck pane adopt <id>` the user runs per pane (one more step for a grouping the user already
+     made by dragging).
 10. **The guide ships inside Deck and is read with `deck skill orchestrate`**, versioned with the
     app the way a reference app's `skills get` is. No file to install, nothing to drift.
     - Turned down: a repo-level skill file users copy into `~/.claude/skills/`.
@@ -142,6 +147,15 @@ gates are the named next round.
   missing pane. The record dies with either pane.
 - **ORC7**: A pane cannot close itself through `deck`, and `send` never targets the caller's own
   pane.
+- **ORC26 (2026-11-13)**: Teammates. `send`, `read` and `wait` also accept any other pane in the
+  caller's own tab, `close` does not. Each pane report carries the pane's `tabKey`; main reads
+  membership from the mirror at every request, including the re-check inside a queued send, so a
+  pane dragged to another tab leaves the team on its next report. A pane that was itself opened
+  through `deck pane open` gets no team scope, so orchestration stays one level deep in main as
+  well as in the guide. `pane list` marks such a pane `team` (JSON `team: true`). `send` still
+  needs an agent pane (ORC23), so a user's plain shell in the same tab is never typed into.
+  Turned down: every pane of the window; team scope for workers too (a worker could redirect its
+  siblings or its coordinator).
 
 ### Commands
 
@@ -159,8 +173,14 @@ gates are the named next round.
   new tab in the caller's window at `cwd` with that agent through the materialize seam, as the
   Open board does for a workspace with an agent (fresh shell, launch command typed once the
   shell is ready), names the tab when asked, and returns the new pane id once the PTY exists.
-  `--prompt` is delivered as ORC12 after the agent reads idle for the first time. `cwd` must be
-  an existing directory; `agent` must be an enabled, discovered agent. Opening fails closed
+  `--prompt` is delivered as ORC12 after the agent reads idle for the first time. **Amended
+  2026-11-13:** the new pane splits into the caller's tab (the launch page's `split` target with
+  an explicit `cwd`, so there is one materialization seam) and the user's focus stays put;
+  `--tab` restores the tab of its own, and `--name` then labels it (a split has no name of
+  its own, since a tab name belongs to the whole space). A caller whose tab cannot take a split
+  falls back to a tab. Turned down: splitting only when asked (`--here`), because the default
+  that piled workers up as tabs is what the owner reported as "many large panes".
+  `cwd` must be an existing directory; `agent` must be an enabled, discovered agent. Opening fails closed
   when the window is gone.
 - **ORC12 `deck pane send <id> [--no-submit] (<text> | --stdin)`**: pastes the text through the
   pane's existing paste path and, unless `--no-submit`, sends Enter 500 ms later only if the
@@ -307,4 +327,5 @@ worktrees; merge, push, PR; automations and schedules; cross-machine control.
 ## Open questions
 
 - Whether `pane list` should include other windows (today: the caller's window only).
-- Whether `open` should offer a split in the caller's tab instead of a new tab (today: tab only).
+- ~~Whether `open` should offer a split in the caller's tab instead of a new tab.~~ Decided
+  2026-11-13: split by default, `--tab` for a tab (ORC11).

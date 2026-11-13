@@ -134,6 +134,23 @@ export interface RailPaneRow {
   readonly focused: boolean;
 }
 
+/**
+ * A pane that runs no agent: the shell the tab opened with, a plain terminal split, or an agent
+ * Deck does not recognise. It is a row of its own so every pane the user is using is on the
+ * sidebar, but it carries no state: it feeds none of the folds that read `RailTabRow.panes`.
+ */
+export interface RailShellPaneRow {
+  readonly paneId: number;
+  /** This pane holds the window's keyboard focus, on the same terms as `RailPaneRow.focused`. */
+  readonly focused: boolean;
+  /**
+   * The agent pane just before this one in the tab's pane order, or null when no agent pane
+   * comes first. It is what lets the rail print the shell where the user left it, between the
+   * agents, without a second source of pane order.
+   */
+  readonly after: number | null;
+}
+
 export interface RailTabRow {
   /** `TabView.key` — list identity, and the popover anchor key. */
   readonly key: number;
@@ -172,8 +189,17 @@ export interface RailTabRow {
   readonly openedAt: number;
   /** Folded state of the whole tab, under DL-27.3's precedence. */
   readonly state: RailState;
-  /** Agent panes only, in pane order. Shell panes are not rows (spec §9). */
+  /**
+   * Agent panes only, in pane order. Every fold (state, sentence, counts, the attention list)
+   * reads this list, so a shell pane never reaches them; it is listed in `shellPanes`.
+   */
   readonly panes: readonly RailPaneRow[];
+  /**
+   * The panes that run no agent, in pane order, set only where they need a row of their own: a
+   * tab that also holds an agent, or one split into several panes. A tab that is one shell pane
+   * stays the single tab row. Optional so a fixture predating the field types as none.
+   */
+  readonly shellPanes?: readonly RailShellPaneRow[];
   /** The pane a folded row speaks for: the loudest one. Null with no agents. */
   readonly voice: RailPaneRow | null;
   /** True for the tab `activeIndex` names. */
@@ -421,6 +447,29 @@ function paneRows(
   );
 }
 
+/**
+ * The panes of one tab that run no agent, when each needs a row of its own: the tab also holds an
+ * agent pane, or it is split into several panes. One bare shell pane is the tab's own row.
+ */
+function shellPaneRows(
+  tab: TabView | undefined,
+  agentCount: number,
+  active: boolean,
+): RailShellPaneRow[] {
+  const all = tab?.panes ?? NO_PANES;
+  if (agentCount === 0 && all.length < 2) return [];
+  const rows: RailShellPaneRow[] = [];
+  let after: number | null = null;
+  for (const pane of all) {
+    if (pane.agent !== null) {
+      after = pane.paneId;
+    } else {
+      rows.push({ paneId: pane.paneId, focused: active && pane.focused === true, after });
+    }
+  }
+  return rows;
+}
+
 /** A label the user typed, as opposed to one derived from the workspace path. */
 function isNamed(railTab: RailTab): boolean {
   return railTab.customName !== null && railTab.customName !== "";
@@ -509,6 +558,7 @@ function tabRow(group: RepositoryGroup, railTab: RailTab, input: AgentRailInput)
     openedAt: tab?.openedAt ?? UNSEQUENCED,
     state,
     panes,
+    shellPanes: shellPaneRows(tab, panes.length, railTab.active),
     voice,
     active: railTab.active,
     workspacePath: railTab.workspacePath,

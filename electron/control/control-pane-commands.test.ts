@@ -128,10 +128,21 @@ describe("pane open (ORC11)", () => {
         expectedAgent: null,
         lines: null,
         force: null,
+        newTab: false,
       },
     });
     expect(openedBy.mayAct(CALLER, WORKER, "send")).toBe(true);
     expect(openedBy.mayAct(CALLER, OUTSIDER, "send")).toBe(false);
+  });
+
+  it("asks for a tab of its own only when --tab is passed, and splits into the caller's tab otherwise", async () => {
+    const { run, forward } = build(() => answered({ paneId: WORKER }));
+
+    await run("pane/open", { cwd: DIR, agent: "codex", tab: "1" });
+    expect(pushed(forward)).toMatchObject({ fields: { command: "open", newTab: true } });
+
+    await run("pane/open", { cwd: DIR, agent: "codex" });
+    expect(pushed(forward, 1)).toMatchObject({ fields: { command: "open", newTab: false } });
   });
 
   it("passes the window's refusal of an agent through as 422 and records nothing", async () => {

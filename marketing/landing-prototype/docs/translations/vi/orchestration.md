@@ -14,8 +14,9 @@ Lệnh `deck` chạy phần này chưa có trong bản release.
 ## Lệnh deck
 
 `deck` là một lệnh chỉ tồn tại bên trong các pane terminal do Deck mở. Agent dùng nó để mở và điều
-khiển các pane khác, bạn cũng tự gõ được. Nó chạy trong zsh, bash và fish trên macOS. Terminal
-thường và Windows không có lệnh `deck`. Ngay trong một pane, lệnh vẫn có thể mất dấu pane: một
+khiển các pane khác, bạn cũng tự gõ được. Nó chạy trong zsh, bash và fish trên macOS. Trên
+Windows nó chạy từ Git Bash trong pane; gõ ở dấu nhắc PowerShell hoặc trong `cmd` chỉ in một dòng
+báo vậy. Terminal thường không có lệnh `deck`. Ngay trong một pane, lệnh vẫn có thể mất dấu pane: một
 subcommand của background service của Codex và opencode khi tắt Signals đều khởi động mà không có
 danh tính của pane. Khi đó `deck` in ra một dòng báo vậy rồi thoát với mã 3.
 
@@ -30,10 +31,12 @@ Thêm `--json` vào bất kỳ lệnh nào để nhận một JSON object.
 Trong một pane đang chạy agent, nhờ nó chạy `deck skill orchestrate`, làm theo guide nó in ra, rồi
 mô tả công việc. Guide được tích hợp sẵn trong Deck nên luôn khớp với phiên bản bạn đang dùng.
 Agent chia việc thành các task, in ra một bảng gồm task và các phụ thuộc của nó, rồi dừng lại. Chưa
-có gì được mở cho tới khi bạn nói go, và bạn có thể sửa kế hoạch trước. Sau khi bạn go, nó tạo một
-worktree và một branch cho mỗi task, rồi mở một worker ở đó, dưới dạng tab mới chạy agent bạn đã chỉ
-định. Mỗi worker hiện trên rail như mọi agent khác, và Deck chuyển focus sang từng tab mới ngay khi
-nó mở. Coordinator chờ lượt làm của worker kết thúc, đọc kết quả, tự chạy lại các check, rồi cho
+có gì được mở cho tới khi bạn nói go, và bạn có thể sửa kế hoạch trước. Sau khi bạn go, trước hết nó xem các
+pane trong tab của chính nó: một agent bạn đã kéo vào cạnh nó và đang `idle` sẽ nhận task, thay vì
+mở pane mới. Với task mà ở đó không ai nhận được, nó tạo một worktree và một branch rồi mở một
+worker ở đó, dưới dạng pane mới trong cùng tab, chạy agent bạn đã chỉ định, nên các agent của bạn
+vẫn là một space thay vì mỗi cái một tab. Mỗi worker hiện trên rail như mọi agent khác, và Deck giữ
+nguyên focus của bạn. Coordinator chờ lượt làm của worker kết thúc, đọc kết quả, tự chạy lại các check, rồi cho
 chạy những task đang chờ worker đó. Worker bị kẹt hoặc đặt câu hỏi thì chuyển sang bạn: guide bảo
 coordinator chuyển tiếp chứ không tự trả lời. Cuối cùng nó liệt kê các branch và worktree, và bạn
 tự merge.
@@ -46,17 +49,20 @@ Guide giữ việc điều phối chỉ sâu một tầng: nó bảo worker đ�
 | --- | --- | --- |
 | `deck status` | Cho xem phiên bản Deck, pane này, cửa sổ của nó, và pane này có mở được pane khác không. | |
 | `deck worktree create --repo <path> --branch <name>` | Tạo một git worktree trên branch mới và in đường dẫn của nó. | `--dest <path>` chọn thư mục. Không có thì thư mục đặt tên theo branch, `/` đổi thành `-`, nằm cạnh repository. Lệnh không bao giờ ghi đè branch hay thư mục có sẵn. |
-| `deck pane list` | Liệt kê các pane trong cửa sổ này kèm agent, phase, attention và confidence. | Pane do pane này mở được đánh dấu. Pane `working` có confidence `inferred` nghĩa là hai phút rồi nó chưa báo gì: đọc nó trước khi chờ thêm. |
-| `deck pane open --cwd <path> --agent <id>` | Mở tab mới với một agent trong thư mục đó và in id của pane mới. | `--agent` là chữ đầu tiên trong lệnh khởi chạy của agent ở [Agent có sẵn](agents.md#built-in-agents), ví dụ `claude`, `codex` hoặc `opencode`; agent phải được cài và đang bật. `--name <label>` đặt tên cho tab. Focus chuyển sang tab mới. `--prompt <text>` gửi thêm tin nhắn đầu tiên: xem [Câu hỏi lần chạy đầu](#first-run-questions). |
+| `deck pane list` | Liệt kê các pane trong cửa sổ này kèm agent, phase, attention và confidence. | Pane do pane này mở được đánh dấu `mine`, còn các pane khác trong tab của nó là `team`: nó được phép `send` cho các pane đó. Pane `working` có confidence `inferred` nghĩa là hai phút rồi nó chưa báo gì: đọc nó trước khi chờ thêm. |
+| `deck pane open --cwd <path> --agent <id>` | Mở một agent trong thư mục đó thành pane mới trong tab của pane đã chạy lệnh, và in id của pane mới. | `--agent` là chữ đầu tiên trong lệnh khởi chạy của agent ở [Agent có sẵn](agents.md#built-in-agents), ví dụ `claude`, `codex` hoặc `opencode`; agent phải được cài và đang bật. Focus giữ nguyên. `--tab` mở một tab riêng thay vào đó, và `--name <label>` đặt tên cho tab ấy. `--prompt <text>` gửi thêm tin nhắn đầu tiên: xem [Câu hỏi lần chạy đầu](#first-run-questions). |
 | `deck pane send <id> <text>` | Gõ text vào một pane và nhấn Enter khi agent của nó ở trạng thái `idle`. | `--stdin` đọc text từ standard input. `--no-submit` chỉ gõ, không nhấn Enter. Đặt `--` trước text bắt đầu bằng dấu gạch. |
 | `deck pane read <id>` | In phần cuối scrollback của pane dưới dạng text thuần. | `--lines <n>` chọn số dòng: mặc định 200, tối đa 2000. `--envelope` in [envelope](#envelopes) hoàn chỉnh cuối cùng dưới dạng JSON, hoặc `none`. |
 | `deck pane wait <id> --for <state>` | Chờ tới khi pane đạt một trạng thái, rồi in trạng thái đó. | `idle`, `needs-you`, `exited` hoặc `turn`: xem [Chờ](#waiting). `--timeout <s>` mặc định 600, tối đa 3600. |
 | `deck pane close <id>` | Đóng một pane do pane này mở. | `--force` đóng luôn không hỏi: xem [Đóng](#closing). |
 | `deck skill orchestrate` | In guide điều phối cho coordinator. | |
 
-Một pane chỉ `send` và `close` được các pane nó đã mở. Nó cũng `read` và `wait` được chính mình, còn
-`pane list` cho thấy mọi pane trong cửa sổ. Pane nào khác thì được trả lời như thể nó không tồn
-tại. Mã thoát: 0 xong, 1 bị từ chối hoặc lỗi, 2 sai cú pháp, 3 ngoài pane của Deck, 124 hết thời
+Một pane `send`, `read` và `wait` được các pane nó đã mở và các pane agent trong tab của chính nó,
+tức những pane bạn đã gom cạnh nó, còn `close` chỉ các pane nó đã mở. Nó cũng `read` và `wait` được
+chính mình, còn `pane list` cho thấy mọi pane trong cửa sổ. Pane ở tab khác thì được trả lời như
+thể nó không tồn tại. Pane đã được mở bằng `deck` thì không có quyền với tab của mình: worker không
+điều khiển worker khác hay coordinator của chúng. Pane shell thường không bao giờ bị gõ vào: `send`
+cần một agent. Mã thoát: 0 xong, 1 bị từ chối hoặc lỗi, 2 sai cú pháp, 3 ngoài pane của Deck, 124 hết thời
 gian.
 
 ### Chờ
@@ -148,7 +154,7 @@ Chỉ dùng `--prompt` cho agent mà bạn biết là không hỏi gì ở lần
   riêng.
 - **Ép guide.** Việc chờ bạn go, chỉ sâu một tầng và chuyển câu hỏi của worker cho bạn đều nằm trong
   guide mà coordinator làm theo. Deck không kiểm tra những điều đó, và coordinator gõ được vào bất
-  kỳ worker nào nó đã mở.
-- **Nhận pane của bạn.** Coordinator chỉ điều khiển các pane do chính nó mở, không bao giờ pane bạn
-  tự mở.
-- **Chạy ngoài pane của Deck**, hoặc trên Windows.
+  kỳ worker nào nó đã mở hay bất kỳ agent nào trong tab của nó.
+- **Vươn ra ngoài tab của nó.** Coordinator điều khiển các pane nó đã mở và các pane agent bạn đã
+  gom vào tab của nó, không bao giờ pane ở tab khác, và không bao giờ đóng pane do bạn tự mở.
+- **Chạy ngoài pane của Deck**, hoặc trong PowerShell hay `cmd` trên Windows.

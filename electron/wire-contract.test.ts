@@ -115,6 +115,7 @@ describe("control:command", () => {
     "force",
     "lines",
     "name",
+    "newTab",
     "paneId",
     "requestId",
     "submit",

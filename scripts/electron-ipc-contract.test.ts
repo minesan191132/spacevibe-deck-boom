@@ -242,7 +242,7 @@ describe("Electron IPC contract", () => {
     // The in-pane `deck` command's mirror (spec 2026-11-03-agent-orchestration, ORC17),
     // pinned the way `worktree_add` is above. The sender is the window that owns the pane,
     // resolved in main, so no key names one.
-    const keys = ["paneId", "phase", "attention", "source", "confidence", "agent", "pid"];
+    const keys = ["paneId", "phase", "attention", "source", "confidence", "agent", "pid", "tabKey"];
     const sites = callSites.filter((site) => site.channel === "pane_attention_report");
     expect(sites.length).toBeGreaterThan(0);
     for (const site of sites) {

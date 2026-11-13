@@ -555,9 +555,16 @@ listener, the pane token and the renderer's own paths. Five things are easy to g
   tty. It costs a PowerShell snapshot per call, about 1.4 s a `deck status` measured, which
   is the reason to move to the socket's peer pid if it proves too slow. Scope is a second, separate table
   ([`opened-by.ts`](../../electron/control/opened-by.ts)): a pane acts on itself (`read`,
-  `wait`) and on panes it opened, and a target outside that answers like a missing pane. A
-  pane sending to or closing itself gets the same status and code with its own message. The
-  record dies with either pane. The shim passes `--noproxy '*'` for the reason hook posts do.
+  `wait`), on panes it opened, and, for `send`, `read` and `wait` only, on the other panes of its
+  own tab, which is the team the user grouped beside it. Tab membership is read from the
+  mirror at request time (each report carries the pane's `tabKey`, so a drag into another tab
+  is a report like any other), never cached in the scope table. A pane that was itself opened
+  through `deck` gets no team scope: that is what keeps orchestration one level deep in main
+  and not only in the guide. A target outside the scope answers like a missing pane. A pane
+  sending to or closing itself gets the same status and code with its own message. The record
+  dies with either pane. `pane open` splits the new pane into the caller's tab through
+  `launchAgentAtTarget` (a `split` target with an explicit `cwd`), the launch page's one seam,
+  and falls back to a tab only when the caller's tab cannot take a split or `--tab` asked for one. The shim passes `--noproxy '*'` for the reason hook posts do.
 - **There is one typing path.** `send` and `open --prompt` both end in
   [`injectIntoPane`](../../src/terminal/tab-manager.ts), the Prompt Board's
   paste-then-gated-Enter, with two stricter options: `submitDelayMs` (500 ms, so the gate

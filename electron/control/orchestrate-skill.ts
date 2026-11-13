@@ -38,23 +38,29 @@ Status is \`pending\`, \`ready\`, \`running\`, \`completed\`, \`blocked\` or \`f
 
 ## 3. Wait for the user's go
 
-Stop. Show the table and wait for the user's go in your own pane. Open no worktree and no pane before it. If the user changes the plan, update the table, show it again and wait again. Never nest: a worker you open does not open workers of its own.
+Stop. Show the table and wait for the user's go in your own pane. Open no worktree and no pane, and send nothing to a team pane, before it. If the user changes the plan, update the table, show it again and wait again. Never nest: a worker you open does not open workers of its own.
 
-## 4. One worktree and one worker per task
+## 4. Use the team you have, then open the shortfall
 
-For each \`ready\` task, in this order:
+The agent panes in your own tab are your team: the user grouped them beside you. Before you open anything, run \`deck pane list\`. A pane marked \`team\` shares your tab, and a pane marked \`mine\` is one you opened; you may \`send\`, \`read\` and \`wait\` on both. A pane marked \`-\` is not yours: leave it alone.
+
+- Give each \`ready\` task to an idle team pane running a suitable agent before you open a new pane. \`idle\` with attention \`none\` is free; \`working\`, or any attention, is taken, so wait for it or pick another. Read a team pane (\`deck pane read <id> --lines 40\`) before you send: one in the middle of another subject is the user's, so open a new pane for the task instead.
+- A team pane keeps its own folder (the cwd column). Give it a task only when that folder is where the task belongs. Two tasks in one folder must touch different files; otherwise the second gets its own worktree.
+- Open a new pane only for the tasks no idle team pane can take, and never more panes than that shortfall. Do not open a pane to do work a team pane could do.
+
+For a task that needs a new pane, in this order:
 
 \`\`\`sh
 deck worktree create --repo <repo path> --branch <branch name>
-deck pane open --cwd <worktree path> --agent <agent id> --name <task id>
+deck pane open --cwd <worktree path> --agent <agent id>
 deck pane wait <pane id> --for idle
 deck pane read <pane id>
 \`\`\`
 
-- \`worktree create\` prints the new path. Without \`--dest\` it lands beside the repository, named after the branch with \`/\` replaced by \`-\`. It never overwrites a branch or a directory: on an error, stop and read it.
-- \`pane open\` prints the new pane id and moves the user's focus to the new tab. The agent id is the one the user named; ask if they named none.
+- \`worktree create\` prints the new path. Without \`--dest\` it lands beside the repository, named after the branch with \`/\` replaced by \`-\`. It never overwrites a branch or a directory: on an error, stop and read it. A task that works in a folder you already have needs no worktree: \`deck pane open --cwd <that folder>\`.
+- \`pane open\` splits the new pane into your own tab, so the work stays in one space, prints the pane id and leaves the user's focus where it was. Pass \`--tab\` only when the user asked for a tab of its own; \`--name\` labels that tab and does nothing for a split. The agent id is the one the user named; ask if they named none.
 - A fresh worktree makes some agents ask a first-run question before they take input (Claude Code asks whether to trust the folder), and a pane showing that question reads \`idle\` too. So open without \`--prompt\`, wait for the first \`idle\`, and read the pane. A pane that reads \`exited\` never started its agent: read it and tell the user.
-- If the pane shows a question, do not answer it with \`send\`: it may be a menu that pasted text cannot answer. Tell the user which pane it is in, ask them to answer it there themselves, and send nothing until they have. Then repeat \`wait --for idle\` and \`read\` until the pane shows the agent waiting for input with no question on screen, and deliver the brief, a here-document keeping quotes and backticks intact:
+- If the pane shows a question, do not answer it with \`send\`: it may be a menu that pasted text cannot answer. Tell the user which pane it is in, ask them to answer it there themselves, and send nothing until they have. Then repeat \`wait --for idle\` and \`read\` until the pane shows the agent waiting for input with no question on screen, and deliver the brief, a here-document keeping quotes and backticks intact. The same command delivers a brief to a team pane that is already idle:
 
 \`\`\`sh
 deck pane send <pane id> --stdin <<'BRIEF'
@@ -63,7 +69,7 @@ BRIEF
 \`\`\`
 
 - \`open --prompt\` types the brief as soon as the agent first reads idle, which can answer the first-run question instead of delivering the brief. Use it only for an agent you know asks nothing on first run.
-- One worktree per task, never shared. Record worktree and pane in the table and set the status to \`running\`. Independent \`ready\` tasks open together.
+- Record the pane and, for a new worktree, the worktree in the table, and set the status to \`running\`. Independent \`ready\` tasks start together.
 
 ## 5. Write the worker brief
 
@@ -138,5 +144,5 @@ Report two lists, never mixed: the worker's claims (the envelope fields as writt
 
 Deck does not merge. Do not merge, rebase, push or open a pull request, and do not remove a worktree. Give the user the final table and, for each task, its branch, its worktree path, its status and whether the worktree has uncommitted changes. Say which branches depend on which, so the user can integrate them in order.
 
-Leave the workers open. Close one with \`deck pane close <id>\` only when the user asks. A pane that is \`working\` or has \`requested\` attention is refused without \`--force\`. Any other pane, an idle agent included, makes Deck show the user its normal close dialog, and the command waits for their answer (it fails if they cancel). \`--force\` closes without asking: use it only when the user says so. You cannot close your own pane.
+Leave the workers open, the team panes you did not open included: you cannot close those. Close a pane you opened with \`deck pane close <id>\` only when the user asks. A pane that is \`working\` or has \`requested\` attention is refused without \`--force\`. Any other pane, an idle agent included, makes Deck show the user its normal close dialog, and the command waits for their answer (it fails if they cancel). \`--force\` closes without asking: use it only when the user says so. You cannot close your own pane.
 `;

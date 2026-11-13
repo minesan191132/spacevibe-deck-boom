@@ -641,6 +641,40 @@ describe("WorktreeCard shell rows", () => {
   });
 });
 
+describe("WorktreeCard shell panes beside agents", () => {
+  const initial = () => shell({ key: "shell-pane:1", tabIndex: 2, paneId: 1, focused: true });
+
+  it("draws the tab's own shell next to its agents and marks the focused one", () => {
+    mount({
+      group: group({
+        entries: [initial(), pane({ paneId: 2, tabIndex: 2 })],
+        panes: [pane({ paneId: 2, tabIndex: 2 })],
+      }),
+    });
+    const rows = [...host.querySelectorAll(".asr-card__row")];
+    expect(rows.map((row) => row.getAttribute("data-kind"))).toEqual(["shell", "agent"]);
+    expect(rows[0]?.getAttribute("data-focused")).toBe("true");
+  });
+
+  it("focuses that pane, not the tab, when the row is pressed", () => {
+    const onFocusPane = vi.fn();
+    const onSelectTab = vi.fn();
+    mount({ onFocusPane, onSelectTab, group: group({ entries: [initial()], panes: [] }) });
+    click(host.querySelector('.asr-card__row[data-kind="shell"] .asr-card__hit'));
+    expect(onFocusPane).toHaveBeenCalledExactlyOnceWith(2, 1);
+    expect(onSelectTab).not.toHaveBeenCalled();
+  });
+
+  it("closes that pane, not the tab, so the tab follows only when it was the last", () => {
+    const onClosePane = vi.fn();
+    const onCloseTab = vi.fn();
+    mount({ onClosePane, onCloseTab, group: group({ entries: [initial()], panes: [] }) });
+    click(host.querySelector('.asr-card__row[data-kind="shell"] .asr-row__action--close'));
+    expect(onClosePane).toHaveBeenCalledExactlyOnceWith(2, 1);
+    expect(onCloseTab).not.toHaveBeenCalled();
+  });
+});
+
 describe("WorktreeCard folder git does not know (DL-27.23, amended 2026-09-23)", () => {
   // `labelled: false` is the synthetic worktree of a plain folder: primary,
   // named after the folder, with the basename standing in for a branch.

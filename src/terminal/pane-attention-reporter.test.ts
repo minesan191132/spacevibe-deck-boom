@@ -27,7 +27,7 @@ function snapshot(change: Partial<PaneAttentionSnapshot> = {}): PaneAttentionSna
 }
 
 function input(change: Partial<PaneReportInput> = {}): PaneReportInput {
-  return { paneId: 3, snapshot: snapshot(), agent: "claude", pid: 3000, ...change };
+  return { paneId: 3, snapshot: snapshot(), agent: "claude", pid: 3000, tabKey: 1, ...change };
 }
 
 function setup() {
@@ -61,6 +61,7 @@ describe("pane attention reporter", () => {
         confidence: "explicit",
         agent: "claude",
         pid: 3000,
+        tabKey: 1,
       },
     ]);
   });
@@ -85,6 +86,7 @@ describe("pane attention reporter", () => {
         confidence: "unknown",
         agent: null,
         pid: null,
+        tabKey: 1,
       },
     ]);
   });
@@ -104,6 +106,8 @@ describe("pane attention reporter", () => {
     ["confidence", { snapshot: snapshot({ phaseConfidence: "inferred" }) }],
     ["agent", { agent: "codex" }],
     ["pid", { pid: 3001 }],
+    // A pane dragged into another tab changes who its teammates are (ORC26).
+    ["tab", { tabKey: 2 }],
   ])("sends once when only the %s changes", (_name, change) => {
     const { sent, reporter } = setup();
     reporter.sync([input()]);

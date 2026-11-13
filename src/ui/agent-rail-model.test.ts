@@ -1119,6 +1119,86 @@ describe("buildAgentRail worktree card shape (Task 4, 2026-08-26)", () => {
     ]);
   });
 
+  describe("panes that run no agent are rows of their own", () => {
+    const entriesOf = (tabs: TabView[]) =>
+      buildAgentRail(railInput({ tabs })).stream[0].worktrees[0].entries.map((entry) =>
+        entry.kind === "agent"
+          ? `agent:${entry.paneId}`
+          : `shell:${entry.paneId ?? "tab"}${entry.focused === true ? "*" : ""}`,
+      );
+
+    it("lists the shell a tab opened with beside the agents that joined it, in pane order", () => {
+      expect(
+        entriesOf([
+          tab(1, "/w/deck", {
+            panes: [
+              pane(1, { agent: null, focused: true }),
+              pane(2, { agent: "claude" }),
+              pane(3, { agent: "codex" }),
+            ],
+          }),
+        ]),
+      ).toEqual(["shell:1*", "agent:2", "agent:3"]);
+    });
+
+    it("keeps a shell between the agents it sat between, whatever the pane ids say", () => {
+      expect(
+        entriesOf([
+          tab(1, "/w/deck", {
+            panes: [
+              pane(9, { agent: "claude" }),
+              pane(2, { agent: null }),
+              pane(5, { agent: "codex" }),
+              pane(1, { agent: null }),
+            ],
+          }),
+        ]),
+      ).toEqual(["agent:9", "shell:2", "agent:5", "shell:1"]);
+    });
+
+    it("keeps a tab that is one bare shell as its single tab row", () => {
+      expect(entriesOf([tab(1, "/w/deck", { panes: [pane(1, { agent: null })] })])).toEqual([
+        "shell:tab",
+      ]);
+    });
+
+    it("lists every pane of a split tab that has no agent at all", () => {
+      expect(
+        entriesOf([
+          tab(1, "/w/deck", { panes: [pane(4, { agent: null }), pane(5, { agent: null })] }),
+        ]),
+      ).toEqual(["shell:4", "shell:5"]);
+    });
+
+    it("marks only the focused pane of the tab on the stage", () => {
+      const panes = [pane(1, { agent: null }), pane(2, { agent: null, focused: true })];
+      expect(entriesOf([tab(1, "/w/deck", { panes })])).toEqual(["shell:1", "shell:2*"]);
+    });
+
+    it("leaves every fold over the agents alone: state, sentence, counts and the voice", () => {
+      const withShell = buildAgentRail(
+        railInput({
+          tabs: [
+            tab(1, "/w/deck", {
+              panes: [pane(1, { agent: null }), pane(2, { agent: "claude", phase: "working" })],
+            }),
+          ],
+        }),
+      );
+      const alone = buildAgentRail(
+        railInput({
+          tabs: [tab(1, "/w/deck", { panes: [pane(2, { agent: "claude", phase: "working" })] })],
+        }),
+      );
+      const [row] = withShell.stream[0].worktrees[0].rows;
+      const [aloneRow] = alone.stream[0].worktrees[0].rows;
+      expect(row.panes).toEqual(aloneRow.panes);
+      expect(row.state).toBe(aloneRow.state);
+      expect(row.voice?.paneId).toBe(2);
+      expect(withShell.stream[0].worktrees[0].panes.map((entry) => entry.paneId)).toEqual([2]);
+    });
+  });
+
   it("carries the model from the tails input onto its pane", () => {
     const view = buildAgentRail({
       ...railInput({ tabs: [tab(1, "/w/deck", { panes: [pane(101)] })] }),

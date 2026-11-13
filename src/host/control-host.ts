@@ -36,6 +36,7 @@ export function reportPaneAttention({
   confidence,
   agent,
   pid,
+  tabKey,
 }: PaneAttentionReport): void {
   if (!hostPresent()) {
     if (!warnedAbsent) {
@@ -53,6 +54,7 @@ export function reportPaneAttention({
       confidence,
       agent,
       pid,
+      tabKey,
     }).catch((error: unknown) => {
       console.warn("pane_attention_report failed:", error);
     });

@@ -46,6 +46,17 @@ describe("ORCHESTRATE_SKILL", () => {
     expect(section(9)).toContain("deck pane close");
   });
 
+  it("sends a coordinator to its team before it opens anything", () => {
+    const four = section(4);
+    expect(four.indexOf("deck pane list")).toBeGreaterThan(-1);
+    expect(four.indexOf("deck pane list")).toBeLessThan(four.indexOf("deck pane open --cwd"));
+    expect(four).toContain("`team`");
+    expect(four).toContain("before you open a new pane");
+    // The brief goes to an idle teammate with the same command it uses for a new pane.
+    expect(four).toContain("deck pane send <pane id> --stdin");
+    expect(section(3)).toContain("send nothing to a team pane");
+  });
+
   it("names every command a coordinator needs", () => {
     for (const command of [
       "deck status",

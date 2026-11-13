@@ -66,6 +66,7 @@ describe("createTabManager reports pane state to main (ORC17)", () => {
       confidence: "explicit",
       agent: "claude",
       pid: 1000,
+      tabKey: 1,
     });
     tm.dispose();
   });
@@ -133,6 +134,7 @@ describe("createTabManager reports pane state to main (ORC17)", () => {
       confidence: "unknown",
       agent: null,
       pid: null,
+      tabKey: 1,
     });
     tm.dispose();
   });

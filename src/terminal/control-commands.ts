@@ -31,11 +31,17 @@ export type OpenAgentTabResult =
 
 /** What the handler needs from the tab manager, and nothing else. */
 export interface ControlTabs {
-  /** A new tab at `cwd` running `agent`; resolves once the first pane's PTY exists. */
+  /**
+   * A new pane at `cwd` running `agent`; resolves once its PTY exists. It splits into the tab that
+   * holds `callerPaneId` unless `newTab` asks for a tab of its own (ORC11), so a coordinator's
+   * workers stay beside it instead of piling up as tabs.
+   */
   openAgentTab(input: {
     readonly cwd: string;
     readonly agent: string;
     readonly name: string | null;
+    readonly callerPaneId: number;
+    readonly newTab: boolean;
   }): Promise<OpenAgentTabResult>;
   /** The agent process in a pane, read fresh; null for a pane this window does not hold. */
   agentProcessOf(
@@ -107,6 +113,8 @@ export function createControlCommandHandler(options: {
       cwd: command.cwd,
       agent: command.agent,
       name: command.name,
+      callerPaneId: command.paneId,
+      newTab: command.newTab === true,
     });
     return opened.ok
       ? answer(command.requestId, { ok: true, paneId: opened.paneId })

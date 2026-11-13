@@ -98,31 +98,42 @@ function CheckoutMenu({
   );
 }
 
-/** A shell-only tab retained as a first-class selectable row under its checkout. */
+/**
+ * A shell retained as a first-class selectable row under its checkout: a shell-only tab, or one
+ * pane of a tab that holds other panes (`shell.paneId`), which focuses and closes that pane so
+ * the user's own terminals are on the sidebar beside the agents.
+ */
 function CardShellRow({
   project,
   group,
   shell,
+  onFocusPane,
+  onClosePane,
   onSelectTab,
   onCloseTab,
 }: {
   readonly project: string;
   readonly group: RailWorktreeGroup;
   readonly shell: RailCardShell;
+  readonly onFocusPane: (tabIndex: number, paneId: number) => void;
+  readonly onClosePane: (tabIndex: number, paneId: number) => void;
   readonly onSelectTab: (tabIndex: number) => void;
   readonly onCloseTab: (tabIndex: number) => void;
 }) {
   const where = whereOf(project, group);
+  const { paneId } = shell;
+  const here = paneId === undefined ? shell.active : shell.focused === true;
   return (
-    <div class="asr-card__row" data-kind="shell" data-focused={shell.active}>
+    <div class="asr-card__row" data-kind="shell" data-focused={here}>
       <button
         type="button"
         class="asr-card__hit"
-        aria-current={shell.active ? "true" : undefined}
+        aria-current={here ? "true" : undefined}
         aria-label={`Open ${shell.label} in ${where}`}
         title={`${shell.label} — shell`}
         onClick={() => {
-          onSelectTab(shell.tabIndex);
+          if (paneId === undefined) onSelectTab(shell.tabIndex);
+          else onFocusPane(shell.tabIndex, paneId);
         }}
       />
       <span class="asr-card__glyph" aria-hidden="true">
@@ -136,7 +147,8 @@ function CardShellRow({
           class="asr-row__action asr-row__action--close"
           aria-label={`Close ${shell.label} in ${where}`}
           onClick={() => {
-            onCloseTab(shell.tabIndex);
+            if (paneId === undefined) onCloseTab(shell.tabIndex);
+            else onClosePane(shell.tabIndex, paneId);
           }}
         >
           <DeckIcon icon={X} size={CHROME_ICON} />
@@ -173,6 +185,8 @@ function CardEntryRow({
       project={props.project}
       group={props.group}
       shell={entry}
+      onFocusPane={props.onFocusPane}
+      onClosePane={props.onClosePane}
       onSelectTab={props.onSelectTab}
       onCloseTab={props.onCloseTab}
     />
@@ -232,12 +246,16 @@ export function focusCheckout(
 ): void {
   const entry =
     group.entries.find((candidate) =>
-      candidate.kind === "agent" ? candidate.focused : candidate.active,
+      candidate.kind === "agent" || candidate.paneId !== undefined
+        ? candidate.focused
+        : candidate.active,
     ) ?? group.entries[0];
   if (entry === undefined) {
     return;
   }
   if (entry.kind === "agent") {
+    onFocusPane(entry.tabIndex, entry.paneId);
+  } else if (entry.paneId !== undefined) {
     onFocusPane(entry.tabIndex, entry.paneId);
   } else {
     onSelectTab(entry.tabIndex);

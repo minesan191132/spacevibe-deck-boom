@@ -68,6 +68,7 @@ describe("control forwarder", () => {
       expectedAgent: null,
       lines: 40,
       force: null,
+      newTab: null,
       deadline: NOW + 15_000,
     });
     expect(forwarder.settle("main", reply("req-1", { text: "screen" }))).toBe(true);

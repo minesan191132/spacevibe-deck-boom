@@ -43,6 +43,7 @@ export function commandFields(
     expectedAgent: null,
     lines: null,
     force: null,
+    newTab: null,
     deadline: null,
     ...used,
   };

@@ -62,6 +62,11 @@ export interface ControlCommandPayload {
   readonly lines: number | null;
   readonly force: boolean | null;
   /**
+   * `open` only: true asks for a tab of its own (`deck pane open --tab`); false or null splits the
+   * new pane into the caller's tab, beside the agents the user already grouped there (ORC11).
+   */
+  readonly newTab: boolean | null;
+  /**
    * When main stops waiting for the reply, in epoch milliseconds (its clock and the window's are
    * the same machine's). A window that reaches a `send` after this has nothing to answer to, so
    * it types nothing and replies `expired`. Null where no such bound exists.
@@ -132,6 +137,7 @@ export function parseControlCommand(value: unknown): ControlCommandPayload | nul
   const expectedAgent = stringOrNull(node.expectedAgent, MAX_CODE_LENGTH);
   const lines = node.lines === null ? null : positiveInteger(node.lines);
   const force = booleanOrNull(node.force);
+  const newTab = booleanOrNull(node.newTab);
   const deadline = node.deadline === null ? null : positiveInteger(node.deadline);
   if (
     requestId === null ||
@@ -144,6 +150,7 @@ export function parseControlCommand(value: unknown): ControlCommandPayload | nul
     submit === undefined ||
     expectedAgent === undefined ||
     force === undefined ||
+    newTab === undefined ||
     (node.lines !== null && lines === null) ||
     (node.deadline !== null && deadline === null)
   ) {
@@ -161,6 +168,7 @@ export function parseControlCommand(value: unknown): ControlCommandPayload | nul
     expectedAgent,
     lines,
     force,
+    newTab,
     deadline,
   };
 }

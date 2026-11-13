@@ -10,6 +10,7 @@ const REPORT: PaneAttentionReport = {
   confidence: "explicit",
   agent: "claude",
   pid: 4242,
+  tabKey: 2,
 };
 
 describe("control-host", () => {
@@ -37,6 +38,7 @@ describe("control-host", () => {
       confidence: "explicit",
       agent: null,
       pid: null,
+      tabKey: 2,
     });
   });
 

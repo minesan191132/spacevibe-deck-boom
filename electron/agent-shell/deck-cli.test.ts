@@ -193,7 +193,7 @@ describe.each(SHELLS)("deck shim under %s", (shell) => {
         "deck status",
         "deck worktree create --repo <path> --branch <name> [--dest <path>]",
         "deck pane list",
-        "deck pane open --cwd <path> --agent <id> [--prompt <text>] [--name <label>]",
+        "deck pane open --cwd <path> --agent <id> [--prompt <text>] [--name <label>] [--tab]",
         "deck pane send <id> [--no-submit] (<text> | --stdin)",
         "deck pane read <id> [--lines <n>] [--envelope]",
         "deck pane wait <id> --for idle|needs-you|exited|turn [--timeout <s>]",
@@ -371,6 +371,15 @@ describe.each(SHELLS)("deck shim under %s", (shell) => {
         expect.arrayContaining(["cwd=/w", "agent=codex", "prompt=do it", "name=w 1"]),
       );
       expect(full.curlCalls[0]!.at(-1)).toBe(URL_OF("pane/open"));
+    });
+
+    it("asks for a tab of its own only with --tab", () => {
+      const split = run(["pane", "open", "--cwd", "/w", "--agent", "codex"], PANE_ENV, { shell });
+      expect(split.curlCalls[0]!.some((a) => a.startsWith("tab="))).toBe(false);
+      const tab = run(["pane", "open", "--cwd", "/w", "--agent", "codex", "--tab"], PANE_ENV, {
+        shell,
+      });
+      expect(tab.curlCalls[0]).toEqual(expect.arrayContaining(["tab=1"]));
     });
 
     it("sends read and close options under the names the routes read", () => {

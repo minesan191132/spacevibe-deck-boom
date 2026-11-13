@@ -28,6 +28,13 @@ export interface PaneAttentionReport {
   readonly agent: string | null;
   /** The agent process id, or null when no agent runs. */
   readonly pid: number | null;
+  /**
+   * The tab (space) the pane sits in right now, or null while it belongs to none. Main reads it
+   * to decide whether two panes are teammates: a coordinator may send to, read and wait on the
+   * agent panes the user grouped into its own tab. It changes when a pane is dragged to another
+   * tab, which is a report like any other.
+   */
+  readonly tabKey: number | null;
 }
 
 /** Longest `source` or `agent` main will keep; real ids are a dozen characters. */
@@ -63,6 +70,7 @@ export function parsePaneAttentionReport(
   const source = label(fields.source);
   const agent = label(fields.agent);
   const pid = fields.pid === null ? null : positiveInteger(fields.pid);
+  const tabKey = fields.tabKey === null ? null : positiveInteger(fields.tabKey);
   if (
     paneId === null ||
     phase === null ||
@@ -70,9 +78,10 @@ export function parsePaneAttentionReport(
     confidence === null ||
     source === undefined ||
     agent === undefined ||
-    (fields.pid !== null && pid === null)
+    (fields.pid !== null && pid === null) ||
+    (fields.tabKey !== null && tabKey === null)
   ) {
     return null;
   }
-  return { paneId, phase, attention, source, confidence, agent, pid };
+  return { paneId, phase, attention, source, confidence, agent, pid, tabKey };
 }

@@ -18,6 +18,7 @@ const NONE: Omit<ControlCommandPayload, "requestId" | "command" | "paneId"> = {
   expectedAgent: null,
   lines: null,
   force: null,
+  newTab: null,
   deadline: null,
 };
 
@@ -56,6 +57,8 @@ describe("control command handler — open", () => {
       cwd: "/work/app-t1",
       agent: "codex",
       name: "T1",
+      callerPaneId: 7,
+      newTab: false,
     });
     expect(replies).toEqual([
       { requestId: "req-1", ok: true, paneId: 31, text: null, outcome: null, error: null },

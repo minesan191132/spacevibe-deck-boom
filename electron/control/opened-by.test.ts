@@ -72,3 +72,59 @@ describe("opened-by scope table", () => {
     expect(openedBy.mayAct(STRANGER, WORKER, "send")).toBe(true);
   });
 });
+
+describe("opened-by team scope (ORC26)", () => {
+  const TEAMMATE = 4;
+  const OTHER_TAB = 5;
+  const tabs = new Map<number, number>([
+    [COORDINATOR, 1],
+    [WORKER, 1],
+    [TEAMMATE, 1],
+    [OTHER_TAB, 2],
+  ]);
+  const team = () => {
+    const openedBy = createOpenedBy({
+      sharesTab: (caller, target) => {
+        const tab = tabs.get(caller);
+        return tab !== undefined && tab === tabs.get(target);
+      },
+    });
+    openedBy.record(WORKER, COORDINATOR);
+    return openedBy;
+  };
+
+  it("lets a pane that nobody opened send to, read and wait on a pane in its own tab", () => {
+    const openedBy = team();
+    for (const command of ["send", "read", "wait"]) {
+      expect(openedBy.mayAct(COORDINATOR, TEAMMATE, command)).toBe(true);
+    }
+  });
+
+  it("never lets a teammate be closed, and never reaches into another tab", () => {
+    const openedBy = team();
+    expect(openedBy.mayAct(COORDINATOR, TEAMMATE, "close")).toBe(false);
+    for (const command of ["send", "read", "wait", "close"]) {
+      expect(openedBy.mayAct(COORDINATOR, OTHER_TAB, command)).toBe(false);
+    }
+  });
+
+  it("follows a pane that is dragged to another tab, read at request time", () => {
+    const openedBy = team();
+    tabs.set(TEAMMATE, 2);
+    expect(openedBy.mayAct(COORDINATOR, TEAMMATE, "send")).toBe(false);
+    tabs.set(TEAMMATE, 1);
+    expect(openedBy.mayAct(COORDINATOR, TEAMMATE, "send")).toBe(true);
+  });
+
+  it("gives a pane that was itself opened through deck no team scope: one level deep", () => {
+    const openedBy = team();
+    for (const command of ["send", "read", "wait", "close"]) {
+      expect(openedBy.mayAct(WORKER, TEAMMATE, command)).toBe(false);
+      expect(openedBy.mayAct(WORKER, COORDINATOR, command)).toBe(false);
+    }
+  });
+
+  it("still refuses a send to itself", () => {
+    expect(team().mayAct(COORDINATOR, COORDINATOR, "send")).toBe(false);
+  });
+});

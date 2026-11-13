@@ -272,7 +272,7 @@ export const EVENTS = {
   hookEvent: "hook:event",
   // One command of the in-pane `deck` command (open, send, read, close) pushed to the window that
   // owns the pane it is about (spec 2026-11-03-agent-orchestration). Flat `{ requestId, command,
-  // paneId, cwd, agent, name, text, submit, expectedAgent, lines, force }`, every key present;
+  // paneId, cwd, agent, name, text, submit, expectedAgent, lines, force, newTab }`, every key present;
   // the window answers once with `control_reply`. Shapes live in `src/lib/control-command.ts`.
   controlCommand: "control:command",
   // "Read the changes again" for the checkout this window watches. Carries the

@@ -48,6 +48,13 @@ export interface RailCardPane extends RailPaneRow {
 /** One tab with no agent pane, retained after the visual tab tier is removed. */
 export interface RailCardShell {
   readonly kind: "shell";
+  /**
+   * Set when the row is one pane of a tab that holds other panes: it focuses and closes that
+   * pane, not the tab. Absent on a shell-only tab's own row.
+   */
+  readonly paneId?: number;
+  /** Keyboard focus, for a pane row; a tab row reads `active`. */
+  readonly focused?: boolean;
   /** `TabView.key`, namespaced from pane ids for list identity. */
   readonly key: string;
   readonly tabIndex: number;
@@ -181,29 +188,49 @@ export function buildCardEntries(
   type ShellDraft = Omit<RailCardShell, "label"> & { readonly baseLabel: string };
   type EntryDraft = AgentDraft | ShellDraft;
 
-  const drafts = rows.flatMap<EntryDraft>((row) =>
-    row.panes.length === 0
-      ? [
-          {
-            kind: "shell" as const,
-            key: `shell:${row.key}`,
-            tabIndex: row.index,
-            active: row.active,
-            baseLabel: row.named ? row.title : "Shell",
-          },
-        ]
-      : row.panes.map((pane) => ({
-          ...pane,
-          kind: "agent" as const,
+  const agentDraft = (row: RailTabRow, pane: RailPaneRow): AgentDraft => ({
+    ...pane,
+    kind: "agent" as const,
+    tabIndex: row.index,
+    model: models?.get(pane.paneId) ?? "",
+    tabName: row.named ? row.title : null,
+    title: row.named ? null : (titles?.get(pane.paneId) ?? null),
+    // DL-27.15: the pane's own sentence, whether or not its tab is named.
+    baseSentence: pane.message.trim() || displayAgent(pane.agent),
+    said: pane.message.trim() !== "",
+  });
+  const drafts = rows.flatMap<EntryDraft>((row) => {
+    const shells = row.shellPanes ?? [];
+    if (row.panes.length === 0 && shells.length === 0) {
+      return [
+        {
+          kind: "shell" as const,
+          key: `shell:${row.key}`,
           tabIndex: row.index,
-          model: models?.get(pane.paneId) ?? "",
-          tabName: row.named ? row.title : null,
-          title: row.named ? null : (titles?.get(pane.paneId) ?? null),
-          // DL-27.15: the pane's own sentence, whether or not its tab is named.
-          baseSentence: pane.message.trim() || displayAgent(pane.agent),
-          said: pane.message.trim() !== "",
-        })),
-  );
+          active: row.active,
+          baseLabel: row.named ? row.title : "Shell",
+        },
+      ];
+    }
+    // Every pane of the tab is a row, in the tab's own pane order: a shell follows the agent it
+    // sat behind (`after`), so the shell the tab opened with stays where the user left it.
+    const shellDraft = (pane: (typeof shells)[number]): EntryDraft => ({
+      kind: "shell" as const,
+      key: `shell-pane:${pane.paneId}`,
+      tabIndex: row.index,
+      active: row.active,
+      paneId: pane.paneId,
+      focused: pane.focused,
+      baseLabel: "Shell",
+    });
+    return [
+      ...shells.filter((pane) => pane.after === null).map(shellDraft),
+      ...row.panes.flatMap((pane) => [
+        agentDraft(row, pane),
+        ...shells.filter((shellPane) => shellPane.after === pane.paneId).map(shellDraft),
+      ]),
+    ];
+  });
 
   // Allocated against the labels ACTUALLY emitted, not against a count of
   // matching base labels (code review, 2026-08-31). Counting occurrences of

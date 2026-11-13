@@ -31,7 +31,7 @@ export function registerControl(deps: RegisterControlDeps): void {
   // error: its last report must not bring a dead pane's mirror back.
   ipcMain.handle(
     CHANNELS.paneAttentionReport,
-    (event, { paneId, phase, attention, source, confidence, agent, pid }): boolean => {
+    (event, { paneId, phase, attention, source, confidence, agent, pid, tabKey }): boolean => {
       const report = parsePaneAttentionReport({
         paneId,
         phase,
@@ -40,6 +40,7 @@ export function registerControl(deps: RegisterControlDeps): void {
         confidence,
         agent,
         pid,
+        tabKey,
       });
       if (report === null) {
         throw new TypeError("pane_attention_report carries a field outside its closed set");
@@ -56,6 +57,7 @@ export function registerControl(deps: RegisterControlDeps): void {
         confidence: report.confidence,
         agent: report.agent,
         pid: report.pid,
+        tabKey: report.tabKey,
       });
       return true;
     },
