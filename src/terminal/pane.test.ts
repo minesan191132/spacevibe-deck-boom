@@ -323,13 +323,34 @@ describe("windowsPtyOption", () => {
     resetDesktopEnvironmentForTests();
   });
 
-  it("tells xterm the ConPTY build on Windows", () => {
+  it("tells xterm the ConPTY build on a build that reflows wrapped lines", () => {
     initializeDesktopEnvironment({
       platform: "windows",
       homeDir: "C:\\Users\\Deck",
-      windowsBuild: 19045,
+      windowsBuild: 22631,
     });
-    expect(windowsPtyOption()).toEqual({ windowsPty: { backend: "conpty", buildNumber: 19045 } });
+    expect(windowsPtyOption()).toEqual({ windowsPty: { backend: "conpty", buildNumber: 22631 } });
+  });
+
+  it.each([19045, 21375])(
+    "sends no hint on build %i, where it would switch xterm's reflow off and clip scrollback on every resize",
+    (windowsBuild) => {
+      initializeDesktopEnvironment({
+        platform: "windows",
+        homeDir: "C:\\Users\\Deck",
+        windowsBuild,
+      });
+      expect(windowsPtyOption()).toEqual({});
+    },
+  );
+
+  it("starts sending the hint at build 21376, the first that reflows", () => {
+    initializeDesktopEnvironment({
+      platform: "windows",
+      homeDir: "C:\\Users\\Deck",
+      windowsBuild: 21376,
+    });
+    expect(windowsPtyOption()).toEqual({ windowsPty: { backend: "conpty", buildNumber: 21376 } });
   });
 
   it("sends no hint on Windows when the host reported no build", () => {

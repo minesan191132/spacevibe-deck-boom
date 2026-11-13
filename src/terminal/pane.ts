@@ -172,10 +172,19 @@ export function toFontStack(family: string): string {
   return `"${family}", ${monoFontFallback()}`;
 }
 
-/** xterm's ConPTY hint; empty off Windows or when the host sent no build. */
+/**
+ * The first Windows build whose ConPTY reflows wrapped lines on resize, and the first xterm
+ * trusts to: below it, a `windowsPty` hint turns xterm's own reflow OFF, so narrowing a pane
+ * (a split, a sidebar drag) cuts every wrapped line already in the scrollback at the new width
+ * and the old output is gone for good. Measured on build 19045 with 100 wrapped lines: the hint
+ * kept 219 rows with each line clipped to its first rows, no hint kept every character in 531.
+ */
+const CONPTY_REFLOW_BUILD = 21376;
+
+/** xterm's ConPTY hint; empty off Windows, with no build, or on a build that cannot reflow. */
 export function windowsPtyOption(): { windowsPty?: { backend: "conpty"; buildNumber: number } } {
   const { platform, windowsBuild } = getDesktopEnvironment();
-  return platform === "windows" && windowsBuild !== undefined
+  return platform === "windows" && windowsBuild !== undefined && windowsBuild >= CONPTY_REFLOW_BUILD
     ? { windowsPty: { backend: "conpty", buildNumber: windowsBuild } }
     : {};
 }
