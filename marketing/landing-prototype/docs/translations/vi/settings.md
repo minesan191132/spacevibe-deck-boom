@@ -28,7 +28,7 @@ Appearance gom theme, chữ trong terminal, khung giao diện của workspace v�
 
 ## Terminal
 
-- **Scrollback** — số dòng giữ lại cho mỗi pane: 1,000 / 5,000 / 10,000 / 50,000 (mặc định) /
+- **Scrollback** — số dòng giữ lại cho mỗi pane: 1,000 / 5,000 / 10,000 (mặc định) / 50,000 /
   100,000.
 
 ## Agents

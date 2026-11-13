@@ -27,7 +27,7 @@ terminal text, workspace chrome and identity.
 
 ## Terminal
 
-- **Scrollback** — lines kept per pane: 1,000 / 5,000 / 10,000 / 50,000 (default) / 100,000.
+- **Scrollback** — lines kept per pane: 1,000 / 5,000 / 10,000 (default) / 50,000 / 100,000.
 
 ## Agents
 

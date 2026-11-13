@@ -146,12 +146,12 @@ describe("themeId survives validation whatever it names", () => {
 
 describe("scrollback", () => {
   it("defaults to 10000 when missing", () => {
-    expect(DEFAULT_SETTINGS.scrollback).toBe(50_000);
-    expect(validateSettings({}).scrollback).toBe(50_000);
+    expect(DEFAULT_SETTINGS.scrollback).toBe(10_000);
+    expect(validateSettings({}).scrollback).toBe(10_000);
   });
 
   it("falls back to 10000 on a non-number", () => {
-    expect(validateSettings({ scrollback: "abc" }).scrollback).toBe(50_000);
+    expect(validateSettings({ scrollback: "abc" }).scrollback).toBe(10_000);
   });
 
   it("clamps below the minimum to 1000", () => {

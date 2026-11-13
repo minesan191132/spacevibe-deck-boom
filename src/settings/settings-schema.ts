@@ -241,7 +241,7 @@ export const DEFAULT_SETTINGS: Settings = {
   sidebarWidth: 275,
   sidebarCollapsed: false,
   externalAppId: EXTERNAL_APPS[0].id,
-  scrollback: 50_000,
+  scrollback: 10_000,
   customAgents: [],
   launchProfiles: [],
   disabledAgents: [],
