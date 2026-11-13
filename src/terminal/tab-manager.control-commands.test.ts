@@ -167,6 +167,9 @@ describe("control commands in the tab manager — open (ORC11)", () => {
     expect(tabViews.value).toHaveLength(1);
     expect(tabViews.value[0].panes?.map((pane) => pane.paneId).sort()).toEqual([1, paneId]);
     expect(m.pty.sessions.get(paneId)?.cwd).toBe("/work/app-t1");
+    // The worker is in the background: the tab's active pane, which the rail marks and pane
+    // chords act on, is still the coordinator's own.
+    expect(tabViews.value[0].panes?.find((pane) => pane.focused === true)?.paneId).toBe(1);
     expect(
       m.pty.writes.some((write) => write.id === paneId && write.data.startsWith("codex")),
     ).toBe(true);

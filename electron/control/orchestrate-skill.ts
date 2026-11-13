@@ -134,7 +134,7 @@ Never answer for a worker: do not approve a permission prompt, pick an option or
 A \`DECK_WORKER_DONE\` envelope is a claim. In the task's worktree:
 
 - run every acceptance command from the brief yourself;
-- run \`git -C <worktree path> status --short\` and compare the changed files with the envelope's \`files\` and with the list the worker was allowed to change.
+- run \`git -C <worktree path> status --short\` and compare the changed files with the envelope's \`files\` and with the list the worker was allowed to change. In a folder shared with another running task (a team pane, or two tasks you put in one folder) the status also shows the other task's files: compare against the union of the allowed lists of every task running in that folder, and judge the task by its own envelope's \`files\` inside it.
 
 When the checks pass and the files stay within the allowed list, mark the task \`completed\` and put the envelope's \`summary\` in \`result\`. Otherwise mark it \`failed\` with the output you saw and go back to section 6.
 
@@ -142,7 +142,7 @@ Report two lists, never mixed: the worker's claims (the envelope fields as writt
 
 ## 9. Finish without merging
 
-Deck does not merge. Do not merge, rebase, push or open a pull request, and do not remove a worktree. Give the user the final table and, for each task, its branch, its worktree path, its status and whether the worktree has uncommitted changes. Say which branches depend on which, so the user can integrate them in order.
+Deck does not merge. Do not merge, rebase, push or open a pull request, and do not remove a worktree. Give the user the final table and, for each task, its branch, its worktree path, its status and whether the worktree has uncommitted changes. Tasks that shared a folder have no branch of their own: list the folder once, with every task that worked in it. Say which branches depend on which, so the user can integrate them in order.
 
 Leave the workers open, the team panes you did not open included: you cannot close those. Close a pane you opened with \`deck pane close <id>\` only when the user asks. A pane that is \`working\` or has \`requested\` attention is refused without \`--force\`. Any other pane, an idle agent included, makes Deck show the user its normal close dialog, and the command waits for their answer (it fails if they cancel). \`--force\` closes without asking: use it only when the user says so. You cannot close your own pane.
 `;

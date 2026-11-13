@@ -19,6 +19,11 @@ export type AgentLaunchTarget =
        * Absent = the target pane's live folder, which is what every page launch wants.
        */
       readonly cwd?: string;
+      /**
+       * The new pane stays in the background: the tab keeps its active pane and the user's
+       * focus where it was. Set by the in-pane `deck pane open`, whose pane is for a worker.
+       */
+      readonly quiet?: boolean;
     }
   | { readonly kind: "first-pane"; readonly workspacePath: string }
   /**

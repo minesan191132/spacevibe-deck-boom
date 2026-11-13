@@ -1442,6 +1442,7 @@ export function createTabManager(
           tabKey: owner.key,
           paneId: input.callerPaneId,
           cwd: input.cwd,
+          quiet: true,
         },
         input.agent,
         () => true,
@@ -1576,6 +1577,7 @@ export function createTabManager(
         cwd,
         focus: false,
         canCommit: valid,
+        ...(target.quiet === true ? { keepActive: true } : {}),
       },
     );
     return id === null ? null : { owner, paneId: id };

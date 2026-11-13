@@ -59,6 +59,11 @@ describe("ORCHESTRATE_SKILL", () => {
     expect(section(3)).toContain("send nothing to a team pane");
   });
 
+  it("judges a task in a shared folder against every task running there", () => {
+    expect(section(8)).toContain("union of the allowed lists");
+    expect(section(9)).toContain("no branch of their own");
+  });
+
   it("names every command a coordinator needs", () => {
     for (const command of [
       "deck status",

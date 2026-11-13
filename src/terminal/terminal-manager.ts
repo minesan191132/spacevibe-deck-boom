@@ -467,7 +467,7 @@ export function createTerminalManager(
         return null;
       }
       tree = dockNewPane(tree, targetPaneId, pane.id, edge);
-      activeId = pane.id;
+      if (options.keepActive !== true) activeId = pane.id;
       render();
       if (options.focus !== false) pane.focus();
       callbacks.onLayoutChange();

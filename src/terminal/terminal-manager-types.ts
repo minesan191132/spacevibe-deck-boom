@@ -97,6 +97,13 @@ export interface PaneCreationOptions {
   readonly focus?: boolean;
   readonly canCommit?: () => boolean;
   readonly cwd?: string;
+  /**
+   * Leave the tab's active pane as it is. A new pane otherwise becomes the active one even with
+   * `focus: false`, which moves the rail's focused row and where pane chords land while DOM
+   * focus has stayed put, so the two disagree. A pane opened for someone else, as `deck pane
+   * open` does, must not take either.
+   */
+  readonly keepActive?: boolean;
 }
 
 /** One tab's worth of terminals: a split tree of panes sharing a container. */
