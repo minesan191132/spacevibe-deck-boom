@@ -31,9 +31,22 @@ serde = { version = "1", features = ["derive"] }
 # store file should not reshuffle on its first save under this host.
 serde_json = { version = "1", features = ["preserve_order"] }
 arboard = { version = "3.7", default-features = false }
+# The PTY layer of the native rewrite (`worktree-rust-native`): ConPTY on
+# Windows, a Unix PTY elsewhere.
+portable-pty = "0.9"
+# The per-pane hook secret.
+getrandom = "0.3"
 
 [target.'cfg(windows)'.dependencies]
 windows-version = "0.1"
+# Job objects: a pane's whole process tree dies with it, and with the host.
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }
 
 [dev-dependencies]
 tempfile = "3"

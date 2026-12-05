@@ -32,6 +32,55 @@
     return new Error(String(reason));
   }
 
+  // WebView2 promises no order between two `invoke`s, and terminal input is
+  // nothing but order: every call is numbered and the host releases them in
+  // that order. The epoch names this document, so a reload starts at zero.
+  const EPOCH = `${Math.round(performance.timeOrigin)}-${Math.random().toString(36).slice(2)}`;
+  let sequence = 0;
+
+  // Flow control for terminal output: the host stops sending a pane's output,
+  // and then stops reading its PTY, until this page says it has taken it. One
+  // acknowledgement per pane travels at a time; bytes taken meanwhile ride the
+  // next one.
+  const unacknowledged = new Map();
+
+  function acknowledge(id, bytes) {
+    const waiting = unacknowledged.get(id);
+    if (waiting !== undefined) {
+      waiting.bytes += bytes;
+      waiting.due = true;
+      return;
+    }
+    const state = { bytes: 0, due: false };
+    unacknowledged.set(id, state);
+    const send = (count) => {
+      tauriInvoke("deck_pty_ack", { id, bytes: count })
+        .catch((error) => console.warn("Deck: could not acknowledge terminal output", error))
+        .finally(() => {
+          if (!state.due) {
+            unacknowledged.delete(id);
+            return;
+          }
+          const next = state.bytes;
+          state.bytes = 0;
+          state.due = false;
+          send(next);
+        });
+    };
+    send(bytes);
+  }
+
+  // Runs `task` after everything the current promise chain still has to do. A
+  // message channel, not a timer: a hidden window throttles timers.
+  function afterCurrentTask(task) {
+    const channel = new MessageChannel();
+    channel.port1.onmessage = () => {
+      channel.port1.close();
+      task();
+    };
+    channel.port2.postMessage(null);
+  }
+
   // event name -> Set of handlers. One local table instead of one Tauri
   // listener per subscription: subscribing and unsubscribing are synchronous,
   // so an unlisten that runs before anything resolved still unlistens.
@@ -53,10 +102,17 @@
     }
   }
 
-  // The host calls this through `eval` on exactly one window (`emit_to` in
-  // lib.rs). Non-writable so the page cannot swap the receiver.
+  function receive(event, payload, bytes) {
+    deliver(event, payload);
+    if (typeof bytes === "number") {
+      acknowledge(payload.id, bytes);
+    }
+  }
+
+  // The host calls this through `eval` on exactly one window (`emit_script`
+  // in dispatch.rs). Non-writable so the page cannot swap the receiver.
   Object.defineProperty(window, "__deckHostEmit", {
-    value: deliver,
+    value: receive,
     writable: false,
     configurable: false,
     enumerable: false,
@@ -67,10 +123,19 @@
       if (!INVOKABLE.has(channel)) {
         return Promise.reject(new Error(`Deck: refused an unknown host channel "${channel}"`));
       }
-      return tauriInvoke("deck_invoke", { channel, payload: payload ?? {} }).then(
-        // `{}` is the host's `undefined`, `{ v }` any value including null.
-        (reply) =>
-          reply !== null && typeof reply === "object" && "v" in reply ? reply.v : undefined,
+      const call = { channel, payload: payload ?? {}, epoch: EPOCH, seq: sequence++ };
+      return tauriInvoke("deck_invoke", call).then(
+        (reply) => {
+          // `{}` is the host's `undefined`, `{ v }` any value including null.
+          const value =
+            reply !== null && typeof reply === "object" && "v" in reply ? reply.v : undefined;
+          if (channel === "spawn_shell") {
+            // The host holds the new pane's output until the renderer, which
+            // gets the id from this promise, has had its turn to place it.
+            afterCurrentTask(() => acknowledge(value, 0));
+          }
+          return value;
+        },
         (reason) => {
           throw asError(reason);
         },

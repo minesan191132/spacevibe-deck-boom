@@ -26,6 +26,28 @@ pub trait Emit: Send + Sync {
     fn labels(&self) -> Vec<String>;
     /// False when no live window has that label.
     fn emit_to(&self, label: &str, event: &str, payload: &Value) -> bool;
+    /// One `pty:output`. `bytes` is what the page acknowledges once it has
+    /// taken it.
+    fn emit_output(&self, label: &str, payload: &Value, _bytes: usize) -> bool {
+        self.emit_to(label, "pty:output", payload)
+    }
+}
+
+/// The script that hands one event to a page. Every argument is serialized
+/// JSON, so nothing a terminal prints can become code. `ack` is the byte count
+/// `bridge.js` acknowledges after delivering a `pty:output`.
+pub fn emit_script(event: &str, payload: &Value, ack: Option<usize>) -> String {
+    let mut arguments = format!("{},{payload}", Value::from(event));
+    if let Some(bytes) = ack {
+        arguments.push(',');
+        arguments.push_str(&Value::from(bytes).to_string());
+    }
+    // Legal in JSON, but line ends to a JavaScript older than ES2019. They
+    // only occur inside strings, where the escape means the same.
+    let arguments = arguments
+        .replace('\u{2028}', "\\u2028")
+        .replace('\u{2029}', "\\u2029");
+    format!("window.__deckHostEmit&&window.__deckHostEmit({arguments})")
 }
 
 /// Host state shared by every window.
@@ -151,6 +173,16 @@ impl<R: Runtime> Emit for AppEmitter<R> {
     }
 
     fn emit_to(&self, label: &str, event: &str, payload: &Value) -> bool {
+        self.eval(label, event, payload, None)
+    }
+
+    fn emit_output(&self, label: &str, payload: &Value, bytes: usize) -> bool {
+        self.eval(label, "pty:output", payload, Some(bytes))
+    }
+}
+
+impl<R: Runtime> AppEmitter<R> {
+    fn eval(&self, label: &str, event: &str, payload: &Value, ack: Option<usize>) -> bool {
         debug_assert!(
             channels::is_event(event),
             "{event} is not an Electron event"
@@ -158,12 +190,7 @@ impl<R: Runtime> Emit for AppEmitter<R> {
         let Some(window) = self.0.get_webview_window(label) else {
             return false;
         };
-        let script = format!(
-            "window.__deckHostEmit&&window.__deckHostEmit({},{})",
-            Value::from(event),
-            payload
-        );
-        window.eval(script).is_ok()
+        window.eval(emit_script(event, payload, ack)).is_ok()
     }
 }
 
@@ -397,6 +424,35 @@ mod tests {
     }
 
     #[test]
+    fn a_script_carries_hostile_text_only_as_data() {
+        for hostile in [
+            "\"),alert(1)//",
+            "\\\"),alert(1)//",
+            "nul\0byte",
+            "line\u{2028}and\u{2029}paragraph",
+            "</script><script>alert(1)</script>",
+            "`${alert(1)}`",
+            "\r\n\u{1b}]0;t\u{7}",
+        ] {
+            let payload = json!({ "id": 1, "data": hostile });
+            let script = emit_script("pty:output", &payload, Some(12));
+            let arguments = script
+                .strip_prefix("window.__deckHostEmit&&window.__deckHostEmit(")
+                .and_then(|rest| rest.strip_suffix(')'))
+                .expect(&script);
+            // The whole argument list is JSON, so nothing in it is code.
+            let parsed: Value = serde_json::from_str(&format!("[{arguments}]")).unwrap();
+            assert_eq!(parsed, json!(["pty:output", payload, 12]));
+            // Line separators end a line in older JavaScript string literals.
+            assert!(!script.contains(['\u{2028}', '\u{2029}', '\0', '\n', '\r']));
+        }
+        assert_eq!(
+            emit_script("pty:exit", &json!({ "id": 2 }), None),
+            "window.__deckHostEmit&&window.__deckHostEmit(\"pty:exit\",{\"id\":2})"
+        );
+    }
+
+    #[test]
     fn an_unknown_channel_is_refused_by_name() {
         assert_eq!(
             gate("read_any_file").unwrap_err(),
@@ -411,8 +467,8 @@ mod tests {
     #[test]
     fn an_unported_channel_rejects_by_name() {
         assert_eq!(
-            gate("spawn_shell").unwrap_err(),
-            "Deck: channel \"spawn_shell\" is not ported yet"
+            gate("detect_agents").unwrap_err(),
+            "Deck: channel \"detect_agents\" is not ported yet"
         );
         for channel in channels::INVOKABLE {
             assert_eq!(gate(channel).is_ok(), channels::is_ported(channel));

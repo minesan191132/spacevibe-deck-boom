@@ -163,7 +163,13 @@ pub const PORTED: &[&str] = &[
     "dialog_ask",
     "dialog_message",
     "dialog_open",
+    "dirs_exist",
+    "kill_pty",
+    "pty_cwds",
+    "pty_info",
+    "resize_pty",
     "shell_open_url",
+    "spawn_shell",
     "store_delete",
     "store_get",
     "store_load",
@@ -176,6 +182,7 @@ pub const PORTED: &[&str] = &[
     "window_set_gui_zoom",
     "window_set_title_bar_overlay",
     "window_toggle_maximize",
+    "write_pty",
 ];
 
 pub fn is_invokable(channel: &str) -> bool {

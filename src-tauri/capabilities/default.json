@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The page reaches the host through deck_invoke (the closed Electron channel table) and deck_caption (the caption buttons). No core or plugin permission is granted.",
+  "description": "The page reaches the host through deck_invoke (the closed Electron channel table), deck_caption (the caption buttons) and deck_pty_ack (terminal flow control). No core or plugin permission is granted.",
   "windows": ["main"],
-  "permissions": ["allow-deck-invoke", "allow-deck-caption"]
+  "permissions": ["allow-deck-invoke", "allow-deck-caption", "allow-deck-pty-ack"]
 }

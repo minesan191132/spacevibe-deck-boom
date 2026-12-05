@@ -7,19 +7,25 @@
 pub mod channels;
 pub mod dispatch;
 pub mod env;
+pub mod order;
+pub mod pty;
 pub mod settings;
 pub mod store;
 pub mod themes;
 
-use std::sync::mpsc::{self, Sender};
-use std::sync::Mutex;
+use std::collections::HashMap;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use tauri::ipc::{Invoke, InvokeBody, InvokeResolver};
 use tauri::webview::{NewWindowResponse, WebviewWindowBuilder};
 use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WindowEvent, Wry};
 
-use dispatch::Deck;
+use dispatch::{AppEmitter, Deck, Reply};
+use order::Sequencer;
+use pty::PtyManager;
 
 /// Electron's `MAIN_LABEL`; the renderer's session journal keys on it.
 const MAIN_LABEL: &str = "main";
@@ -52,33 +58,87 @@ struct Job {
     label: String,
     channel: String,
     payload: Value,
+    /// The sending document and its call number (`bridge.js`).
+    order: Option<(String, u64)>,
     resolver: InvokeResolver<Wry>,
 }
 
-/// The worker that answers `deck_invoke`, one call at a time in arrival order.
-/// Electron's `ipcMain` runs handlers in message order on one thread, and the
-/// renderer relies on it (`store_set` then `store_save` without awaiting);
-/// a thread pool would let a later write overtake an earlier one.
-struct Worker(Mutex<Sender<Job>>);
+/// Where `handle_invoke` leaves every `deck_invoke`.
+struct Intake(Mutex<Sender<Job>>);
 
-fn spawn_worker() -> Worker {
-    let (sender, receiver) = mpsc::channel::<Job>();
+fn thread(name: &str, run: impl FnOnce() + Send + 'static) {
     std::thread::Builder::new()
-        .name("deck-dispatch".into())
-        .spawn(move || {
-            for job in receiver {
-                // A modal dialog blocks until the user answers. Electron keeps
-                // serving every other channel meanwhile, so dialogs leave the
-                // ordered queue.
-                if job.channel.starts_with("dialog_") {
-                    std::thread::spawn(move || run_job(job));
-                } else {
-                    run_job(job);
-                }
+        .name(name.into())
+        .spawn(run)
+        .unwrap_or_else(|error| panic!("failed to start the {name} thread: {error}"));
+}
+
+/// Two threads. `deck-order` puts calls back in the order the page made them
+/// and answers the PTY channels itself, which never block, so typing does not
+/// wait behind a store write. `deck-dispatch` answers the rest one at a time:
+/// Electron's `ipcMain` runs handlers in message order on one thread, and the
+/// renderer relies on it (`store_set` then `store_save` without awaiting).
+fn spawn_workers() -> Intake {
+    let (ordered, queued) = mpsc::channel::<Job>();
+    thread("deck-dispatch", move || {
+        for job in queued {
+            // A modal dialog blocks until the user answers, and a folder probe
+            // can hang on a dead drive. Electron keeps serving every other
+            // channel meanwhile, so these leave the ordered queue.
+            if job.channel.starts_with("dialog_") || job.channel == "dirs_exist" {
+                std::thread::spawn(move || run_job(job));
+            } else {
+                run_job(job);
             }
-        })
-        .expect("failed to start the dispatch thread");
-    Worker(Mutex::new(sender))
+        }
+    });
+    let (intake, arriving) = mpsc::channel::<Job>();
+    thread("deck-order", move || keep_order(arriving, ordered));
+    Intake(Mutex::new(intake))
+}
+
+fn keep_order(arriving: Receiver<Job>, ordered: Sender<Job>) {
+    let mut windows: HashMap<String, Sequencer<Job>> = HashMap::new();
+    let forward = |job: Job| {
+        if pty::is_pty_channel(&job.channel) {
+            run_pty_job(job);
+        } else if let Err(mpsc::SendError(job)) = ordered.send(job) {
+            job.resolver.reject("Deck: the host is shutting down");
+        }
+    };
+    loop {
+        let deadline = windows.values().filter_map(Sequencer::deadline).min();
+        let pause = deadline.map_or(Duration::from_secs(3600), |at| {
+            at.saturating_duration_since(Instant::now())
+        });
+        match arriving.recv_timeout(pause) {
+            Ok(mut job) => match job.order.take() {
+                None => forward(job),
+                Some((epoch, seq)) => {
+                    let (app, label) = (job.app.clone(), job.label.clone());
+                    let accepted = windows.entry(label.clone()).or_default().accept(
+                        &epoch,
+                        seq,
+                        job,
+                        Instant::now(),
+                    );
+                    if accepted.new_document {
+                        // A reloaded page knows none of the old one's panes.
+                        app.state::<Arc<PtyManager>>().close_window(&label);
+                    }
+                    accepted.ready.into_iter().for_each(forward);
+                }
+            },
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return,
+        }
+        for sequencer in windows.values_mut() {
+            sequencer
+                .expire(Instant::now())
+                .into_iter()
+                .for_each(forward);
+        }
+    }
 }
 
 /// Run one call so that a panic rejects that call by name instead of killing
@@ -99,17 +159,8 @@ pub fn guarded(channel: &str, run: impl FnOnce() -> dispatch::Reply) -> dispatch
     })
 }
 
-fn run_job(job: Job) {
-    let Job {
-        app,
-        label,
-        channel,
-        payload,
-        resolver,
-    } = job;
-    match guarded(&channel, || {
-        dispatch::dispatch(&app, &label, &channel, payload)
-    }) {
+fn answer(resolver: InvokeResolver<Wry>, reply: Reply) {
+    match reply {
         // `{}` is `undefined` to the bridge, `{ v }` any value including null.
         Ok(Some(value)) => resolver.resolve(json!({ "v": value })),
         Ok(None) => resolver.resolve(json!({})),
@@ -122,7 +173,61 @@ fn run_job(job: Job) {
     }
 }
 
-/// The page's two commands. Everything else is refused by the capability
+fn run_job(job: Job) {
+    let Job {
+        app,
+        label,
+        channel,
+        payload,
+        resolver,
+        ..
+    } = job;
+    let reply = guarded(&channel, || {
+        if channel == "dirs_exist" {
+            pty::dirs_exist(&payload)
+        } else {
+            dispatch::dispatch(&app, &label, &channel, payload)
+        }
+    });
+    answer(resolver, reply);
+}
+
+/// A PTY channel answers now or, for a spawn, from the new pane's thread.
+fn run_pty_job(job: Job) {
+    let Job {
+        app,
+        label,
+        channel,
+        payload,
+        resolver,
+        ..
+    } = job;
+    let resolver = Arc::new(Mutex::new(Some(resolver)));
+    let respond = {
+        let resolver = resolver.clone();
+        move |reply| {
+            if let Some(resolver) = resolver.lock().unwrap_or_else(|p| p.into_inner()).take() {
+                answer(resolver, reply);
+            }
+        }
+    };
+    let failed = guarded(&channel, || {
+        pty::route(
+            app.state::<Arc<PtyManager>>().inner(),
+            Arc::new(AppEmitter(app.clone())),
+            &label,
+            &channel,
+            &payload,
+            Box::new(respond.clone()),
+        );
+        Ok(None)
+    });
+    if let Err(message) = failed {
+        respond(Err(message));
+    }
+}
+
+/// The page's three commands. Everything else is refused by the capability
 /// before it gets here, and by `return false` if it did.
 fn handle_invoke(invoke: Invoke<Wry>) -> bool {
     let webview = invoke.message.webview();
@@ -142,19 +247,40 @@ fn handle_invoke(invoke: Invoke<Wry>) -> bool {
                 }
             };
             let payload = body.get("payload").cloned().unwrap_or_else(|| json!({}));
+            let order = body
+                .get("epoch")
+                .and_then(Value::as_str)
+                .zip(body.get("seq").and_then(Value::as_u64))
+                .map(|(epoch, seq)| (epoch.to_string(), seq));
             let app = webview.app_handle().clone();
-            let worker = app.state::<Worker>();
-            let sender = worker.0.lock().unwrap_or_else(|p| p.into_inner()).clone();
+            let intake = app.state::<Intake>();
+            let sender = intake.0.lock().unwrap_or_else(|p| p.into_inner()).clone();
             let job = Job {
                 app: app.clone(),
                 label,
                 channel,
                 payload,
+                order,
                 resolver: invoke.resolver,
             };
             if let Err(mpsc::SendError(job)) = sender.send(job) {
                 job.resolver.reject("Deck: the host is shutting down");
             }
+            true
+        }
+        // `bridge.js` took a pane's output, or just learned of the pane. Not a
+        // channel of the table, and outside the call order: it carries no
+        // state a later call depends on.
+        "deck_pty_ack" => {
+            let number = |key: &str| body.get(key).and_then(Value::as_u64);
+            if let Some(id) = number("id") {
+                let bytes = number("bytes").unwrap_or(0) as usize;
+                webview
+                    .app_handle()
+                    .state::<Arc<PtyManager>>()
+                    .acknowledge(&label, id, bytes);
+            }
+            invoke.resolver.resolve(());
             true
         }
         "deck_caption" => {
@@ -224,14 +350,20 @@ fn create_main_window(app: &AppHandle, deck: &Deck) -> tauri::Result<()> {
     let window = builder.build()?;
 
     let observed = window.clone();
-    window.on_window_event(move |event| {
-        if let WindowEvent::Resized(_) = event {
+    window.on_window_event(move |event| match event {
+        WindowEvent::Resized(_) => {
             if let Ok(maximized) = observed.is_maximized() {
                 let _ = observed.eval(format!(
                     "window.__deckHostCaption&&window.__deckHostCaption.maximized({maximized})"
                 ));
             }
         }
+        WindowEvent::Destroyed => {
+            observed
+                .state::<Arc<PtyManager>>()
+                .close_window(observed.label());
+        }
+        _ => {}
     });
     Ok(())
 }
@@ -252,7 +384,8 @@ pub fn run() {
             // State first: the window's page can invoke the moment it exists,
             // and a call that found no `Deck` would panic in `dispatch`.
             app.manage(Deck::new(data_dir, cfg!(debug_assertions)));
-            app.manage(spawn_worker());
+            app.manage(PtyManager::new(app.package_info().version.to_string()));
+            app.manage(spawn_workers());
             let deck = app.state::<Deck>();
             create_main_window(app.handle(), &deck)?;
             Ok(())
@@ -261,6 +394,9 @@ pub fn run() {
         .expect("error while building the Deck Tauri host");
     app.run(|app, event| {
         if let RunEvent::Exit = event {
+            if let Some(ptys) = app.try_state::<Arc<PtyManager>>() {
+                ptys.kill_all();
+            }
             // A debounced write must not be lost on quit.
             if let Some(deck) = app.try_state::<Deck>() {
                 deck.stores.save_all();
