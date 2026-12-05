@@ -8,6 +8,7 @@ pub mod channels;
 pub mod dispatch;
 pub mod env;
 pub mod order;
+pub mod process;
 pub mod pty;
 pub mod settings;
 pub mod store;

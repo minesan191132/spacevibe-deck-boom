@@ -35,6 +35,9 @@ arboard = { version = "3.7", default-features = false }
 getrandom = "0.3"
 
 [target.'cfg(windows)'.dependencies]
+# The process table (`process/table.rs`). Dates are read as the text WMI sends,
+# so its `chrono` feature is off.
+wmi = { version = "0.18", default-features = false }
 windows-version = "0.1"
 # The pseudoconsole (`pty/conpty.rs`) and a pane's processes (`pty/tree.rs`).
 windows-sys = { version = "0.61", features = [
