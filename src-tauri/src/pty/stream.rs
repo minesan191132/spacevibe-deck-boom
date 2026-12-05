@@ -179,17 +179,6 @@ pub fn validate_cwd_candidates(candidates: &[String]) -> Option<String> {
         .map(str::to_string)
 }
 
-/// ConPTY as `portable-pty` opens it asks for the cursor position before it
-/// shows anything. A new console's cursor is at the origin, so the host
-/// answers and removes the question: the page may not know the pane yet, and
-/// `node-pty` (which Electron uses) never asks.
-pub fn answer_startup_query(chunk: &mut Vec<u8>) -> Option<&'static [u8]> {
-    const QUERY: &[u8] = b"\x1b[6n";
-    let at = find(chunk, QUERY)?;
-    chunk.drain(at..at + QUERY.len());
-    Some(b"\x1b[1;1R")
-}
-
 #[derive(Clone, Copy)]
 pub struct Limits {
     /// Bytes in one `pty:output`.
@@ -502,16 +491,6 @@ mod tests {
         let mut many = vec![real.clone()];
         many.extend(std::iter::repeat_n(missing, 8));
         assert_eq!(validate_cwd_candidates(&many), None);
-    }
-
-    #[test]
-    fn the_startup_cursor_query_is_answered_by_the_host_and_removed() {
-        let mut chunk = b"\x1b[6nhello".to_vec();
-        assert_eq!(answer_startup_query(&mut chunk), Some(&b"\x1b[1;1R"[..]));
-        assert_eq!(chunk, b"hello");
-        let mut plain = b"hello".to_vec();
-        assert_eq!(answer_startup_query(&mut plain), None);
-        assert_eq!(plain, b"hello");
     }
 
     fn limits() -> Limits {

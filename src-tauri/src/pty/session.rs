@@ -18,14 +18,12 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 use serde_json::json;
 
+use super::console::{self, Console, Process as Shell, Spawned, Tree};
 use super::stream::{
-    answer_startup_query, validate_cwd_candidates, Flow, ShellEvent, ShellIntegration, Step,
-    Utf8Stream,
+    validate_cwd_candidates, Flow, ShellEvent, ShellIntegration, Step, Utf8Stream,
 };
-use super::tree::Tree;
 use super::{shell, PtyManager, Respond};
 use crate::dispatch::Emit;
 
@@ -116,7 +114,7 @@ pub struct Request {
     pub cwd: Option<String>,
 }
 
-type Master = Arc<Mutex<Option<Box<dyn MasterPty + Send>>>>;
+type Master = Arc<Mutex<Option<Console>>>;
 
 /// Start the pane thread: spawn, answer, then write until the pane is gone.
 pub fn start(
@@ -175,43 +173,29 @@ fn open(
     request: &Request,
     emit: Arc<dyn Emit>,
 ) -> Result<(Master, Box<dyn Write + Send>), String> {
-    let command: CommandBuilder =
-        shell::command(&request.version, pane.id, request.cwd.as_deref())?;
+    let command = shell::command(&request.version, pane.id, request.cwd.as_deref())?;
     let failed = |error: &dyn std::fmt::Display| format!("Deck: could not start a shell: {error}");
-    let pair = native_pty_system()
-        .openpty(PtySize {
-            rows: request.rows,
-            cols: request.cols,
-            pixel_width: 0,
-            pixel_height: 0,
-        })
-        .map_err(|e| failed(&e))?;
-    let reader = pair.master.try_clone_reader().map_err(|e| failed(&e))?;
-    let writer = pair.master.take_writer().map_err(|e| failed(&e))?;
-    let mut child = pair.slave.spawn_command(command).map_err(|e| failed(&e))?;
-    drop(pair.slave);
-    match Tree::of(child.as_ref()) {
-        Ok(tree) => pane.adopt(tree),
-        Err(error) => {
-            let _ = child.kill();
-            return Err(failed(&error));
-        }
-    }
-    pane.pid
-        .store(child.process_id().unwrap_or(0), Ordering::SeqCst);
-    let master: Master = Arc::new(Mutex::new(Some(pair.master)));
+    let Spawned {
+        reader,
+        writer,
+        console,
+        process,
+        tree,
+    } = console::spawn(&command, request.cols, request.rows).map_err(|e| failed(&e))?;
+    pane.adopt(tree);
+    pane.pid.store(process.pid(), Ordering::SeqCst);
+    let master: Master = Arc::new(Mutex::new(Some(console)));
 
     let threads = || -> std::io::Result<()> {
         let flow = pane.flow.clone();
-        let reply = pane.input.clone();
         thread::Builder::new()
             .name(format!("deck-pty-{}-read", pane.id))
-            .spawn(move || read_to_end(reader, &flow, reply))?;
+            .spawn(move || read_to_end(reader, &flow))?;
         let watched = pane.clone();
         let closing = master.clone();
         thread::Builder::new()
             .name(format!("deck-pty-{}-wait", pane.id))
-            .spawn(move || watch(child, &watched, &closing))?;
+            .spawn(move || watch(process, &watched, &closing))?;
         let emitting = pane.clone();
         let manager = manager.clone();
         thread::Builder::new()
@@ -234,14 +218,7 @@ fn write_until_closed(queued: Receiver<Input>, master: &Master, mut writer: Box<
                 .and_then(|()| writer.flush())
                 .map_err(|e| e.to_string()),
             Input::Resize { cols, rows } => match lock(master).as_ref() {
-                Some(master) => master
-                    .resize(PtySize {
-                        rows,
-                        cols,
-                        pixel_width: 0,
-                        pixel_height: 0,
-                    })
-                    .map_err(|e| e.to_string()),
+                Some(console) => console.resize(cols, rows).map_err(|e| e.to_string()),
                 None => Ok(()),
             },
         };
@@ -254,8 +231,7 @@ fn write_until_closed(queued: Receiver<Input>, master: &Master, mut writer: Box<
 
 /// Ends at end of output. A killed pane's `Flow` discards without blocking, so
 /// closing the pseudoconsole, which waits for its output to drain, can finish.
-fn read_to_end(mut reader: Box<dyn Read + Send>, flow: &Flow, reply: Sender<Input>) {
-    let mut reply = Some(reply);
+fn read_to_end(mut reader: Box<dyn Read + Send>, flow: &Flow) {
     let mut buffer = [0; 8192];
     loop {
         let count = match reader.read(&mut buffer) {
@@ -264,21 +240,13 @@ fn read_to_end(mut reader: Box<dyn Read + Send>, flow: &Flow, reply: Sender<Inpu
             Err(error) if error.kind() == ErrorKind::Interrupted => continue,
             Err(_) => break,
         };
-        let mut chunk = buffer[..count].to_vec();
-        // Only the first read can hold ConPTY's opening question; later ones
-        // are the program's, and the page answers those.
-        if let Some(reply) = reply.take() {
-            if let Some(answer) = answer_startup_query(&mut chunk) {
-                let _ = reply.send(Input::Write(answer.to_vec()));
-            }
-        }
-        flow.push(chunk);
+        flow.push(buffer[..count].to_vec());
     }
     flow.end_of_output();
 }
 
-fn watch(mut child: Box<dyn Child + Send + Sync>, pane: &Pane, master: &Master) {
-    let code = child.wait().ok().map(|status| status.exit_code());
+fn watch(mut process: Shell, pane: &Pane, master: &Master) {
+    let code = process.wait();
     pane.flow.exited(code);
     pane.release();
     // Closing the pseudoconsole flushes what is left and ends the output. It

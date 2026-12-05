@@ -4,10 +4,21 @@
 //! it reaches the PTY, and none of them waits for a PTY: a spawn answers from
 //! the pane's own thread, writes and resizes join its queue.
 
+#[cfg(windows)]
+mod conpty;
 pub mod session;
 pub mod shell;
 pub mod stream;
+#[cfg(windows)]
 pub mod tree;
+#[cfg(not(windows))]
+mod unix;
+
+/// The pseudoconsole and the processes on it.
+#[cfg(windows)]
+use conpty as console;
+#[cfg(not(windows))]
+use unix as console;
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};

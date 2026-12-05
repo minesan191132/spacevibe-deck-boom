@@ -5,8 +5,6 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use portable_pty::CommandBuilder;
-
 /// The prompt Deck injects, `PROMPT_INTEGRATION` of `windows.ts`: OSC 133 for
 /// prompt-ready and OSC 9;9 for the working directory, wrapped around the
 /// user's own prompt. A test holds it to the Electron source.
@@ -179,32 +177,38 @@ fn hook_token() -> Result<String, String> {
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
+/// What a pane runs: the program, where, and the whole environment it gets.
+pub struct ShellCommand {
+    pub program: PathBuf,
+    pub args: Vec<OsString>,
+    pub cwd: String,
+    pub env: Vec<(OsString, OsString)>,
+}
+
 /// The command for pane `pane_id`, started in `cwd`.
-pub fn command(version: &str, pane_id: u64, cwd: Option<&str>) -> Result<CommandBuilder, String> {
+pub fn command(version: &str, pane_id: u64, cwd: Option<&str>) -> Result<ShellCommand, String> {
     #[cfg(windows)]
-    let mut command = {
+    let (program, args) = {
         let shell = find_powershell(|name| std::env::var_os(name), |path| path.is_file())
             .ok_or("No supported PowerShell executable was found. Install PowerShell 7 or enable Windows PowerShell.")?;
-        let mut command = CommandBuilder::new(shell);
-        command.args(["-NoLogo", "-NoExit", "-Command", PROMPT_INTEGRATION]);
-        command
+        (
+            shell,
+            vec!["-NoLogo", "-NoExit", "-Command", PROMPT_INTEGRATION],
+        )
     };
     #[cfg(not(windows))]
-    let mut command = {
-        let shell = std::env::var_os("SHELL").unwrap_or_else(|| "/bin/sh".into());
-        let mut command = CommandBuilder::new(shell);
-        command.arg("-l");
-        command
-    };
-    command.cwd(resolve_cwd(cwd, &user_home()?)?);
-    // `CommandBuilder` starts from the registry's environment, which is not
-    // what this process runs with; Electron hands on `process.env`.
-    command.env_clear();
+    let (program, args) = (
+        PathBuf::from(std::env::var_os("SHELL").unwrap_or_else(|| "/bin/sh".into())),
+        vec!["-l"],
+    );
+    let cwd = resolve_cwd(cwd, &user_home()?)?;
     let base = std::env::vars_os().collect();
-    for (key, value) in pane_env(base, version, pane_id, &hook_token()?, |p| p.is_dir()) {
-        command.env(key, value);
-    }
-    Ok(command)
+    Ok(ShellCommand {
+        program,
+        args: args.into_iter().map(OsString::from).collect(),
+        cwd,
+        env: pane_env(base, version, pane_id, &hook_token()?, |p| p.is_dir()),
+    })
 }
 
 #[cfg(test)]
