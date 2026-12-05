@@ -52,7 +52,7 @@ The first row not `Done` is the next work. Each slice gets its own local plan.
 
 | Slice | Content | Status |
 | --- | --- | --- |
-| S1 | Terminal core: VT engine, PTY session, cell rendering, input, IME, selection, clipboard, scrollback | In progress |
+| S1 | Terminal core: VT engine, PTY session, cell rendering, input, IME, selection, clipboard, scrollback | Built and reviewed; waiting on the owner's IME check |
 | S2 | Split tree, panes, tabs, keyboard actions, with the semantics of `src/lib/split-tree.ts` | Not started |
 | S3 | JSON stores and settings, write lock on unreadable files | Not started |
 | S4 | Process classification, agent detection, shell bootstrap and wrappers, pane phase | Not started |
@@ -65,6 +65,11 @@ The first row not `Done` is the next work. Each slice gets its own local plan.
 
 S1 and S2 run serially. S3, S4, S5 and S8 may run in parallel, one worktree each, once S2 has
 fixed the crate's module boundaries. S8 is split into several plans before it starts.
+
+## Gate before S2
+
+The owner types Vietnamese (Telex) in the S1 release build. S2 is not planned until that
+passes: if composition does not work in egui on Windows, the framework choice is reopened.
 
 ## S1 acceptance
 
