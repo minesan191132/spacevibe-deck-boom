@@ -32,6 +32,8 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use crate::dispatch::{Emit, Reply};
+use crate::process::classify::{self, Matcher};
+use crate::process::table::{Row, Table};
 use session::{Input, Pane, Request};
 use stream::{Flow, Limits};
 
@@ -77,6 +79,40 @@ pub struct PtyManager {
     next_id: AtomicU64,
     panes: Mutex<BTreeMap<u64, Arc<Pane>>>,
     reaper: Sender<Reaping>,
+    /// Where `pty_info` reads what runs in the panes.
+    table: Table,
+}
+
+/// What of a pane `pty_info` carries to the table's thread.
+struct Snapshot {
+    id: u64,
+    pid: u32,
+    cwd: Option<String>,
+}
+
+/// The rows of `buildPtyInfo`. `rows` is `None` where this host cannot
+/// classify, and every pane is then what `unknownInfo` of `info.ts` reports.
+fn info_rows(panes: &[Snapshot], rows: Option<&[Row]>, matchers: &[Matcher]) -> Value {
+    let described = panes.iter().map(|pane| {
+        // No row at all is the same answer as a shell missing from the table.
+        let found = classify::pane(rows.unwrap_or_default(), pane.pid, matchers);
+        let mut row = json!({
+            "id": pane.id,
+            "processId": found.process_id,
+            // `Win32_Process` has no working directory: the shell's own
+            // report is the only one.
+            "cwd": pane.cwd,
+            "process": found.process,
+            "kind": found.kind.name(),
+            "agent": found.agent,
+        });
+        if found.agent.as_deref() == Some("codex") {
+            // Which thread it runs is not known on Windows.
+            row["codexSessionId"] = Value::Null;
+        }
+        row
+    });
+    Value::from(described.collect::<Vec<_>>())
 }
 
 /// A JavaScript number that is a positive safe integer.
@@ -133,22 +169,29 @@ fn not_registered(id: Option<&Value>) -> String {
 impl PtyManager {
     /// `version` is what a pane sees as `TERM_PROGRAM_VERSION`.
     pub fn new(version: String) -> Arc<Self> {
-        Self::build(version, None)
+        Self::build(version, None, Table::system())
     }
 
     /// For a test that needs one particular shell.
     #[cfg(test)]
     fn with_shell(shell: PathBuf) -> Arc<Self> {
-        Self::build("2.13.0".into(), Some(shell))
+        Self::build("2.13.0".into(), Some(shell), Table::system())
     }
 
-    fn build(version: String, shell: Option<PathBuf>) -> Arc<Self> {
+    /// For a test that says what the process table holds.
+    #[cfg(test)]
+    fn with_table(table: Table) -> Arc<Self> {
+        Self::build("2.13.0".into(), None, table)
+    }
+
+    fn build(version: String, shell: Option<PathBuf>, table: Table) -> Arc<Self> {
         Arc::new(PtyManager {
             version,
             shell,
             next_id: AtomicU64::new(1),
             panes: Mutex::default(),
             reaper: reaper(),
+            table,
         })
     }
 
@@ -278,29 +321,35 @@ impl PtyManager {
         Ok(Some(Value::from(rows)))
     }
 
-    /// Until classification arrives (A2) every pane is what `unknownInfo` of
-    /// `info.ts` reports: no process, and the directory its shell reported.
-    /// `unknown` is neither idle nor busy.
-    pub fn info(&self, payload: &Value) -> Reply {
-        let ids = payload
-            .get("ids")
-            .and_then(Value::as_array)
-            .ok_or("pty_info requires an array of ids")?;
-        let rows = self
+    /// What runs in each pane (`ptyInfo` of `info.ts`). Answers at once for no
+    /// live pane, otherwise from the table's thread; a reading that fails
+    /// rejects, since all-`unknown` would not block a quit. `waitForCwd` of the
+    /// payload has nothing to wait for here.
+    pub fn info(&self, payload: &Value, respond: Respond) {
+        let Some(ids) = payload.get("ids").and_then(Value::as_array) else {
+            return respond(Err("pty_info requires an array of ids".into()));
+        };
+        let panes: Vec<Snapshot> = self
             .snapshots(ids)
             .iter()
-            .map(|pane| {
-                json!({
-                    "id": pane.id,
-                    "processId": null,
-                    "cwd": pane.cwd(),
-                    "process": null,
-                    "kind": "unknown",
-                    "agent": null,
+            .filter_map(|pane| {
+                Some(Snapshot {
+                    id: pane.id,
+                    pid: pane.pid()?,
+                    cwd: pane.cwd(),
                 })
             })
-            .collect::<Vec<_>>();
-        Ok(Some(Value::from(rows)))
+            .collect();
+        // Only Windows has a process table here; elsewhere nothing is known.
+        if panes.is_empty() || !cfg!(windows) {
+            return respond(Ok(Some(info_rows(&panes, None, &[]))));
+        }
+        let matchers = classify::validate_matchers(payload.get("agents").unwrap_or(&Value::Null));
+        self.table.after_now(move |reading| {
+            respond(crate::guarded("pty_info", || {
+                reading.map(|rows| Some(info_rows(&panes, Some(&rows), &matchers)))
+            }));
+        });
     }
 
     /// The page of `window` took `bytes` of a pane's output; zero says only
@@ -391,7 +440,7 @@ pub fn route(
         "resize_pty" => manager.resize(window, payload),
         "kill_pty" => return manager.kill(window, payload, respond),
         "pty_cwds" => manager.cwds(payload),
-        "pty_info" => manager.info(payload),
+        "pty_info" => return manager.info(payload, respond),
         _ => Err(crate::dispatch::unported_channel(channel)),
     };
     respond(reply);

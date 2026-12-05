@@ -193,7 +193,8 @@ fn run_job(job: Job) {
     answer(resolver, reply);
 }
 
-/// A PTY channel answers now or, for a spawn, from the new pane's thread.
+/// A PTY channel answers now or from the thread that has the answer: a new
+/// pane's, the reaper, or the process table's.
 fn run_pty_job(job: Job) {
     let Job {
         app,

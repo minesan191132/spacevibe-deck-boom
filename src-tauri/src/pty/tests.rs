@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -6,6 +6,8 @@ use serde_json::{json, Value};
 
 use super::*;
 use crate::channels;
+use crate::process::table::{Row, Table};
+use crate::pty::stream::QUEUE_MAX_BYTES;
 
 /// Generous: a cold PowerShell with a profile is not fast.
 const PATIENCE: Duration = Duration::from_secs(40);
@@ -114,6 +116,24 @@ fn killing_a_pane_answers_from_another_thread() {
     let (reply, thread) = answered.recv_timeout(PATIENCE).unwrap();
     assert_eq!(reply, Ok(None));
     assert_ne!(thread, std::thread::current().id());
+}
+
+/// A poll with nothing to ask about must not cost a reading.
+#[test]
+fn pty_info_of_no_live_pane_answers_without_the_process_table() {
+    let manager = PtyManager::with_table(Table::with_source(PATIENCE, || {
+        || -> Result<Vec<Row>, String> { panic!("the table was read") }
+    }));
+    let host = Host::new(&manager);
+    assert_eq!(host.info(&json!({ "ids": [] })), Ok(Some(json!([]))),);
+    assert_eq!(
+        host.info(&json!({ "ids": [7, "x"], "agents": [] })),
+        Ok(Some(json!([]))),
+    );
+    assert_eq!(
+        host.info(&json!({})),
+        Err("pty_info requires an array of ids".into())
+    );
 }
 
 #[test]
@@ -227,6 +247,27 @@ impl Host {
             .unwrap();
         self.manager.acknowledge(window, id, 0);
         id
+    }
+
+    /// `pty_info`, sent as the renderer sends it, with where its answer goes.
+    fn ask_info(&self, payload: &Value) -> mpsc::Receiver<Reply> {
+        let (sender, receiver) = mpsc::channel();
+        let page: Arc<dyn Emit> = self.page.clone();
+        route(
+            &self.manager,
+            page,
+            "main",
+            "pty_info",
+            payload,
+            Box::new(move |reply| {
+                let _ = sender.send(reply);
+            }),
+        );
+        receiver
+    }
+
+    fn info(&self, payload: &Value) -> Reply {
+        self.ask_info(payload).recv_timeout(PATIENCE).unwrap()
     }
 
     /// `kill_pty`, waited for: it answers from the reaper.
@@ -367,13 +408,11 @@ mod real_shell {
                     .as_str()
                     .is_some_and(|c| c.eq_ignore_ascii_case(&cwd))
         });
-        let info = host.manager.info(&json!({ "ids": [id] })).unwrap().unwrap();
-        assert_eq!(info[0]["id"], id);
-        assert_eq!(info[0]["kind"], "unknown");
-        assert_eq!(info[0]["processId"], Value::Null);
-        assert_eq!(info[0]["process"], Value::Null);
-        assert_eq!(info[0]["agent"], Value::Null);
-        assert!(info[0]["cwd"].is_string());
+        let info = host.info(&json!({ "ids": [id] })).unwrap().unwrap();
+        // The directory is the one the shell reported over OSC 9;9.
+        assert!(info[0]["cwd"]
+            .as_str()
+            .is_some_and(|c| c.eq_ignore_ascii_case(&cwd)));
         assert_eq!(
             host.manager
                 .resize("main", &json!({ "id": id, "cols": 60, "rows": 20 })),
@@ -441,6 +480,175 @@ mod real_shell {
         host.manager.close_window("deck-1");
         host.ready(id);
         assert!(alive(host.manager.pid_of(id).unwrap()));
+    }
+
+    fn row_of(host: &Host, id: u64) -> Value {
+        let reply = host
+            .info(&json!({ "ids": [id], "agents": [], "waitForCwd": false }))
+            .unwrap()
+            .unwrap();
+        assert_eq!(reply.as_array().unwrap().len(), 1);
+        reply[0].clone()
+    }
+
+    #[test]
+    fn a_real_pane_reports_idle_then_busy_then_idle() {
+        for host in [Host::fresh(), Host::inbox()] {
+            let id = host.spawn("main", Value::Null);
+            host.ready(id);
+            let shell = host.manager.pid_of(id).unwrap();
+            let mut row = Value::Null;
+            host.wait("an idle shell", |host| {
+                row = row_of(host, id);
+                row["kind"] == "idle-shell"
+            });
+            assert_eq!(row["id"], id);
+            assert_eq!(row["processId"], shell);
+            let process = row["process"].as_str().unwrap().to_lowercase();
+            assert!(
+                ["pwsh.exe", "powershell.exe"].contains(&process.as_str()),
+                "{process}"
+            );
+            assert_eq!(row["agent"], Value::Null);
+            assert_eq!(row.as_object().unwrap().len(), 6, "{row}");
+            host.type_line(id, "ping -n 5 127.0.0.1");
+            host.wait("ping in front", |host| {
+                row = row_of(host, id);
+                row["process"]
+                    .as_str()
+                    .is_some_and(|name| name.eq_ignore_ascii_case("ping.exe"))
+            });
+            assert_eq!(row["kind"], "busy");
+            assert_ne!(row["processId"], shell);
+            host.wait("the shell again", |host| {
+                row_of(host, id)["kind"] == "idle-shell"
+            });
+        }
+    }
+
+    type ScriptedRows = Arc<Mutex<Result<Vec<Row>, String>>>;
+
+    /// A table the test writes, read as the machine's would be.
+    fn scripted(pause: Duration) -> (Host, ScriptedRows, Arc<AtomicUsize>) {
+        let rows = Arc::new(Mutex::new(Ok(Vec::new())));
+        let queries = Arc::new(AtomicUsize::new(0));
+        let (read, counted) = (rows.clone(), queries.clone());
+        let table = Table::with_source(PATIENCE, move || {
+            move || {
+                counted.fetch_add(1, Ordering::SeqCst);
+                std::thread::sleep(pause);
+                read.lock().unwrap().clone()
+            }
+        });
+        (Host::new(&PtyManager::with_table(table)), rows, queries)
+    }
+
+    #[test]
+    fn an_agent_row_carries_what_the_renderer_asked_for() {
+        let (host, rows, _) = scripted(Duration::ZERO);
+        let id = host.spawn("main", Value::Null);
+        let shell = host.manager.pid_of(id).unwrap();
+        let below = |name: &str| {
+            Ok(vec![
+                Row::new(shell, 0, 1, "pwsh.exe", "pwsh.exe -NoExit"),
+                Row::new(7, shell, 2, name, name),
+            ])
+        };
+        let ask = json!({
+            "ids": [id],
+            "agents": [{ "binary": "aider", "agent": "Aider" }],
+            "waitForCwd": true,
+        });
+        let answered = || host.info(&ask).unwrap().unwrap()[0].to_string();
+        *rows.lock().unwrap() = below(r"C:\x\codex.exe");
+        let cwd = Value::from(host.manager.pane(id).unwrap().cwd());
+        assert_eq!(
+            answered(),
+            format!(
+                "{{\"id\":{id},\"processId\":7,\"cwd\":{cwd},\"process\":\"codex.exe\",\
+                 \"kind\":\"agent\",\"agent\":\"codex\",\"codexSessionId\":null}}"
+            )
+        );
+        *rows.lock().unwrap() = below("aider.exe");
+        let row = host.info(&ask).unwrap().unwrap()[0].clone();
+        assert_eq!(row["agent"], "Aider");
+        assert!(row.get("codexSessionId").is_none());
+    }
+
+    #[test]
+    fn a_failing_process_table_rejects_pty_info() {
+        let (host, rows, _) = scripted(Duration::ZERO);
+        let id = host.spawn("main", Value::Null);
+        *rows.lock().unwrap() = Err("no service".into());
+        assert_eq!(
+            host.info(&json!({ "ids": [id] })),
+            Err("Deck: the process table could not be read: no service".into())
+        );
+    }
+
+    #[test]
+    fn ten_polls_at_once_cost_at_most_two_readings() {
+        let (host, rows, queries) = scripted(Duration::from_millis(300));
+        let id = host.spawn("main", Value::Null);
+        *rows.lock().unwrap() = Ok(vec![Row::new(1, 0, 0, "a.exe", "")]);
+        let waiting: Vec<_> = (0..10)
+            .map(|_| host.ask_info(&json!({ "ids": [id] })))
+            .collect();
+        for answered in waiting {
+            answered.recv_timeout(PATIENCE).unwrap().unwrap();
+        }
+        let made = queries.load(Ordering::SeqCst);
+        assert!((1..=2).contains(&made), "{made}");
+    }
+
+    /// Both arrive on the thread that orders calls: a slow table must not hold
+    /// a keystroke.
+    #[test]
+    fn a_write_sent_after_a_slow_pty_info_is_answered_first() {
+        let (host, rows, _) = scripted(Duration::from_secs(2));
+        let id = host.spawn("main", Value::Null);
+        *rows.lock().unwrap() = Ok(vec![Row::new(1, 0, 0, "a.exe", "")]);
+        let (sender, answered) = mpsc::channel();
+        let started = Instant::now();
+        for (channel, payload) in [
+            ("pty_info", json!({ "ids": [id] })),
+            ("write_pty", json!({ "id": id, "data": "x" })),
+        ] {
+            let sender = sender.clone();
+            let page: Arc<dyn Emit> = host.page.clone();
+            route(
+                &host.manager,
+                page,
+                "main",
+                channel,
+                &payload,
+                Box::new(move |reply| {
+                    let _ = sender.send((channel, reply.is_ok()));
+                }),
+            );
+        }
+        assert!(
+            started.elapsed() < Duration::from_millis(500),
+            "{:?}",
+            started.elapsed()
+        );
+        let next = || answered.recv_timeout(PATIENCE).unwrap();
+        assert_eq!(next(), ("write_pty", true));
+        assert_eq!(next(), ("pty_info", true));
+        assert!(started.elapsed() >= Duration::from_secs(2));
+    }
+
+    /// Classification and the control caller check both walk down from
+    /// `pid_of`, so it has to be the shell itself, whichever PowerShell the
+    /// machine runs (one from the Store starts through an alias).
+    #[test]
+    fn a_panes_pid_is_the_pid_its_shell_prints() {
+        for host in [Host::fresh(), Host::inbox()] {
+            let id = host.spawn("main", Value::Null);
+            host.ready(id);
+            let printed = pid_printed_by(&host, id, "SHELL", "'SHELL={0}=' -f $PID");
+            assert_eq!(host.manager.pid_of(id), Some(printed));
+        }
     }
 
     #[test]
@@ -580,7 +788,9 @@ mod real_shell {
         host.ready(id);
         let shell = host.manager.pid_of(id).unwrap();
         host.type_line(id, "while ($true) { 'x' * 200 }");
-        host.wait("a backlog", |host| host.output(id).len() >= 500 * 1024);
+        // Sending stops at the mark and not before, so wait for the mark
+        // itself: on a busy machine the loop is slow to get there.
+        host.wait("a backlog", |host| host.output(id).len() >= QUEUE_MAX_BYTES);
         std::thread::sleep(Duration::from_millis(300));
         let held = host.output(id).len();
         std::thread::sleep(Duration::from_secs(1));
