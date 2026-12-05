@@ -438,18 +438,23 @@ mod tests {
 
     #[test]
     fn network_and_relative_candidates_never_reach_the_filesystem() {
-        for refused in [
-            r"\\host\share",
-            "//host/share",
-            r"\\?\C:\x",
-            r"\/host",
-            "  \\\\host\\s",
-        ] {
+        for refused in ["//host/share", "  //host/s"] {
             assert!(has_rejected_root(refused), "{refused}");
             assert!(!is_probable_cwd(refused), "{refused}");
         }
         assert!(!is_probable_cwd("relative\\path"));
         assert!(!is_probable_cwd("C:relative"));
+    }
+
+    /// A backslash separates folders on Windows only; elsewhere these are
+    /// merely relative names.
+    #[cfg(windows)]
+    #[test]
+    fn backslash_shares_are_refused_on_windows() {
+        for refused in [r"\\host\share", r"\\?\C:\x", r"\/host", "  \\\\host\\s"] {
+            assert!(has_rejected_root(refused), "{refused}");
+            assert!(!is_probable_cwd(refused), "{refused}");
+        }
     }
 
     /// Windows reaches the network through more spellings than two leading

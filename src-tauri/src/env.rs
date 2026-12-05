@@ -1,19 +1,28 @@
 //! Where this host keeps its data, and the `desktop_environment` answer.
 //!
 //! Until cutover the Rust host never shares a directory with the Electron app:
-//! everything, the WebView2 profile included, lives under `%APPDATA%/Deck Tauri`.
+//! everything, the WebView2 profile included, lives under `%APPDATA%/Deck Tauri`,
+//! or `Deck Tauri Dev` in a debug build, so that a run under development never
+//! touches the data of the build in use.
 
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
-pub const DATA_DIR_NAME: &str = "Deck Tauri";
+pub const fn data_dir_name(debug: bool) -> &'static str {
+    if debug {
+        "Deck Tauri Dev"
+    } else {
+        "Deck Tauri"
+    }
+}
 
 /// The owner's real data: the Electron app's `userData` and the old Tauri
 /// host's product name. This host must never resolve a path inside either.
 pub const FOREIGN_DATA_DIRS: &[&str] = &["Deck Electron", "SpaceVibe Deck"];
 
-/// `%APPDATA%/Deck Tauri`, refusing anything that would land in foreign data.
+/// This build's folder under `%APPDATA%`, refusing anything that would land in
+/// foreign data.
 pub fn data_dir() -> Result<PathBuf, String> {
     let base = std::env::var_os("APPDATA")
         .map(PathBuf::from)
@@ -24,7 +33,7 @@ pub fn data_dir() -> Result<PathBuf, String> {
 }
 
 pub fn data_dir_under(base: &Path) -> Result<PathBuf, String> {
-    let dir = base.join(DATA_DIR_NAME);
+    let dir = base.join(data_dir_name(cfg!(debug_assertions)));
     let foreign = dir.components().any(|part| {
         let part = part.as_os_str().to_string_lossy();
         FOREIGN_DATA_DIRS
@@ -42,7 +51,7 @@ pub fn data_dir_under(base: &Path) -> Result<PathBuf, String> {
 
 /// The folder handed to WebView2 instead of the `%LOCALAPPDATA%/<identifier>`
 /// default. WebView2 keeps its profile in an `EBWebView` folder inside it, so
-/// the profile lands at `%APPDATA%/Deck Tauri/EBWebView`.
+/// the profile lands in the data directory.
 pub fn webview_data_dir(data_dir: &Path) -> PathBuf {
     data_dir.to_path_buf()
 }
@@ -106,11 +115,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_data_directory_is_deck_tauri_under_appdata() {
+    fn a_debug_build_keeps_its_data_apart_from_a_release() {
+        assert_eq!(data_dir_name(true), "Deck Tauri Dev");
+        assert_eq!(data_dir_name(false), "Deck Tauri");
         let base = Path::new(r"C:\Users\someone\AppData\Roaming");
-        assert_eq!(data_dir_under(base).unwrap(), base.join("Deck Tauri"));
+        assert_eq!(data_dir_under(base).unwrap(), base.join("Deck Tauri Dev"));
         let dir = data_dir().unwrap();
-        assert_eq!(dir.file_name().unwrap(), "Deck Tauri");
+        assert_eq!(dir.file_name().unwrap(), "Deck Tauri Dev");
         assert_eq!(webview_data_dir(&dir), dir);
     }
 
