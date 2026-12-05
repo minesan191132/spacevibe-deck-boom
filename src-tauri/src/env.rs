@@ -40,10 +40,27 @@ pub fn data_dir_under(base: &Path) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-/// The WebView2 user data folder, inside this host's own directory rather than
-/// the `%LOCALAPPDATA%/<identifier>` default.
+/// The folder handed to WebView2 instead of the `%LOCALAPPDATA%/<identifier>`
+/// default. WebView2 keeps its profile in an `EBWebView` folder inside it, so
+/// the profile lands at `%APPDATA%/Deck Tauri/EBWebView`.
 pub fn webview_data_dir(data_dir: &Path) -> PathBuf {
-    data_dir.join("EBWebView")
+    data_dir.to_path_buf()
+}
+
+/// The browser arguments wry passes when none are given; replacing them
+/// must keep them.
+const WEBVIEW_DEFAULT_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection";
+
+/// WebView2 ignores `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` once the host sets
+/// its own arguments, as wry always does. A debug build appends the variable
+/// so the window can be driven over the remote debugging port; a release
+/// build never opens that door.
+pub fn webview_browser_args() -> Option<String> {
+    if !cfg!(debug_assertions) {
+        return None;
+    }
+    let extra = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").ok()?;
+    Some(format!("{WEBVIEW_DEFAULT_ARGS} {}", extra.trim()))
 }
 
 fn home_dir() -> String {
@@ -94,7 +111,7 @@ mod tests {
         assert_eq!(data_dir_under(base).unwrap(), base.join("Deck Tauri"));
         let dir = data_dir().unwrap();
         assert_eq!(dir.file_name().unwrap(), "Deck Tauri");
-        assert_eq!(webview_data_dir(&dir), dir.join("EBWebView"));
+        assert_eq!(webview_data_dir(&dir), dir);
     }
 
     #[test]

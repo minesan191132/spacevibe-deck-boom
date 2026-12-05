@@ -162,7 +162,7 @@ fn handle_invoke(invoke: Invoke<Wry>) -> bool {
 }
 
 fn create_main_window(app: &AppHandle, deck: &Deck) -> tauri::Result<()> {
-    let window = WebviewWindowBuilder::new(app, MAIN_LABEL, WebviewUrl::App("index.html".into()))
+    let builder = WebviewWindowBuilder::new(app, MAIN_LABEL, WebviewUrl::App("index.html".into()))
         .title("SpaceVibe Deck")
         .inner_size(1100.0, 720.0)
         // No native frame: Deck's 34px frame row is the title bar, as under
@@ -193,8 +193,12 @@ fn create_main_window(app: &AppHandle, deck: &Deck) -> tauri::Result<()> {
         .on_new_window(|url, _features| {
             eprintln!("Deck: refused a new window for {url}");
             NewWindowResponse::Deny
-        })
-        .build()?;
+        });
+    let builder = match env::webview_browser_args() {
+        Some(args) => builder.additional_browser_args(&args),
+        None => builder,
+    };
+    let window = builder.build()?;
 
     let observed = window.clone();
     window.on_window_event(move |event| {
