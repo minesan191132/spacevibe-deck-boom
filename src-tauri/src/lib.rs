@@ -35,13 +35,16 @@ pub fn bridge_script() -> String {
 }
 
 /// Pages this window may show: the bundled app and nothing else. On Windows
-/// Tauri serves it from `http://tauri.localhost`; elsewhere `tauri://localhost`.
+/// Tauri serves it from `http://tauri.localhost` (`useHttpsScheme` is off);
+/// elsewhere from `tauri://localhost`. Exactly one origin per platform, and no
+/// explicit port: anything else would be a server, not the bundle.
 pub fn is_app_url(url: &tauri::Url) -> bool {
-    match url.scheme() {
-        "http" | "https" => url.host_str() == Some("tauri.localhost"),
-        "tauri" => url.host_str() == Some("localhost"),
-        _ => false,
-    }
+    let (scheme, host) = if cfg!(windows) {
+        ("http", "tauri.localhost")
+    } else {
+        ("tauri", "localhost")
+    };
+    url.scheme() == scheme && url.host_str() == Some(host) && url.port().is_none()
 }
 
 struct Job {
@@ -78,6 +81,24 @@ fn spawn_worker() -> Worker {
     Worker(Mutex::new(sender))
 }
 
+/// Run one call so that a panic rejects that call by name instead of killing
+/// the dispatch thread, which would leave every later call unanswered.
+/// State a panic could leave half-changed sits behind mutexes that the host
+/// reads through poisoning (`unwrap_or_else(into_inner)`), so the next call
+/// still gets an answer.
+pub fn guarded(channel: &str, run: impl FnOnce() -> dispatch::Reply) -> dispatch::Reply {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).unwrap_or_else(|panic| {
+        let reason = panic
+            .downcast_ref::<&str>()
+            .map(|text| text.to_string())
+            .or_else(|| panic.downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "a panic with no message".into());
+        Err(format!(
+            "Deck: channel \"{channel}\" failed in the host: {reason}"
+        ))
+    })
+}
+
 fn run_job(job: Job) {
     let Job {
         app,
@@ -86,7 +107,9 @@ fn run_job(job: Job) {
         payload,
         resolver,
     } = job;
-    match dispatch::dispatch(&app, &label, &channel, payload) {
+    match guarded(&channel, || {
+        dispatch::dispatch(&app, &label, &channel, payload)
+    }) {
         // `{}` is `undefined` to the bridge, `{ v }` any value including null.
         Ok(Some(value)) => resolver.resolve(json!({ "v": value })),
         Ok(None) => resolver.resolve(json!({})),
@@ -226,10 +249,12 @@ pub fn run() {
         .invoke_handler(handle_invoke)
         .setup(move |app| {
             std::fs::create_dir_all(&data_dir)?;
-            let deck = Deck::new(data_dir, cfg!(debug_assertions));
+            // State first: the window's page can invoke the moment it exists,
+            // and a call that found no `Deck` would panic in `dispatch`.
+            app.manage(Deck::new(data_dir, cfg!(debug_assertions)));
             app.manage(spawn_worker());
+            let deck = app.state::<Deck>();
             create_main_window(app.handle(), &deck)?;
-            app.manage(deck);
             Ok(())
         })
         .build(tauri::generate_context!())
@@ -260,14 +285,27 @@ mod tests {
 
     #[test]
     fn only_the_bundled_app_is_navigable() {
-        for allowed in [
-            "http://tauri.localhost/",
-            "http://tauri.localhost/index.html",
+        #[cfg(windows)]
+        let (allowed, other_platform) = (
+            [
+                "http://tauri.localhost/",
+                "http://tauri.localhost/index.html",
+            ],
             "tauri://localhost/index.html",
-        ] {
-            assert!(is_app_url(&allowed.parse().unwrap()), "{allowed}");
+        );
+        #[cfg(not(windows))]
+        let (allowed, other_platform) = (
+            ["tauri://localhost/", "tauri://localhost/index.html"],
+            "http://tauri.localhost/",
+        );
+        for url in allowed {
+            assert!(is_app_url(&url.parse().unwrap()), "{url}");
         }
         for refused in [
+            other_platform,
+            "https://tauri.localhost/",
+            "http://tauri.localhost:8080/",
+            "tauri://localhost:8080/",
             "https://example.com/",
             "http://tauri.localhost.evil.com/",
             "file:///C:/Windows/System32/",
@@ -276,5 +314,24 @@ mod tests {
         ] {
             assert!(!is_app_url(&refused.parse().unwrap()), "{refused}");
         }
+    }
+
+    #[test]
+    fn a_panicking_channel_rejects_by_name_and_the_thread_survives() {
+        let reply = guarded("store_get", || panic!("boom"));
+        assert_eq!(
+            reply,
+            Err("Deck: channel \"store_get\" failed in the host: boom".to_string())
+        );
+        let formatted = guarded("store_set", || panic!("bad {}", 7));
+        assert_eq!(
+            formatted,
+            Err("Deck: channel \"store_set\" failed in the host: bad 7".to_string())
+        );
+        // The same thread goes on answering.
+        assert_eq!(
+            guarded("window_label", || Ok(Some(json!("main")))),
+            Ok(Some(json!("main")))
+        );
     }
 }

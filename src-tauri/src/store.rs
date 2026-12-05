@@ -10,7 +10,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
 use serde_json::{json, Map, Value};
@@ -49,15 +49,19 @@ pub struct JsonStore {
     readable: bool,
     fresh: bool,
     autosave_ms: u64,
-    /// Bumped by every change and every explicit save, so a debounced write
-    /// that lost the race does nothing.
-    generation: u64,
-    dirty: bool,
+    /// Bumped by every change to `data`; the writer records the newest
+    /// revision it put on disk, which is how `save_all` knows what is unsaved.
+    revision: u64,
+    /// Bumped by every scheduled debounce and every explicit save, so a
+    /// debounced write that lost the race does nothing.
+    timer: u64,
     on_write_failed: Option<WriteFailed>,
+    writer: Arc<Writer>,
 }
 
 impl JsonStore {
-    fn open(path: PathBuf, name: &str, autosave_ms: u64) -> Self {
+    fn open(path: PathBuf, name: &str, autosave_ms: u64, write: WriteFn) -> Self {
+        let writer = Writer::spawn(path.clone(), name, write);
         let mut store = Self {
             path,
             name: name.to_string(),
@@ -65,9 +69,10 @@ impl JsonStore {
             readable: true,
             fresh: true,
             autosave_ms,
-            generation: 0,
-            dirty: false,
+            revision: 0,
+            timer: 0,
             on_write_failed: None,
+            writer,
         };
         store.load();
         store
@@ -151,13 +156,150 @@ impl JsonStore {
         self.data.get(key)
     }
 
-    fn write_now(&mut self) -> Result<(), String> {
-        self.assert_writable()?;
-        let contents = serde_json::to_string_pretty(&self.data).map_err(|e| e.to_string())?;
-        write_atomically(&self.path, &contents)
-            .map_err(|error| format!("Deck: could not write {}: {error}", self.name))?;
-        self.dirty = false;
-        Ok(())
+    /// Hand the current contents to the writer. Called under the store lock,
+    /// so snapshots reach the writer in revision order; the disk is touched
+    /// outside it. `background` writes report a failure to `on_write_failed`;
+    /// an explicit save returns it to its caller instead.
+    fn enqueue(&mut self, background: bool) -> u64 {
+        let contents =
+            serde_json::to_string_pretty(&self.data).expect("a JSON map always serializes");
+        let report = if background {
+            self.on_write_failed.clone()
+        } else {
+            None
+        };
+        self.writer.enqueue(Snapshot {
+            revision: self.revision,
+            contents,
+            background,
+            report,
+        })
+    }
+}
+
+struct Snapshot {
+    revision: u64,
+    contents: String,
+    background: bool,
+    report: Option<WriteFailed>,
+}
+
+struct WriterState {
+    /// The newest snapshot not yet taken by the writer thread. A newer one
+    /// replaces it: the file only ever needs the latest contents.
+    pending: Option<(u64, Snapshot)>,
+    issued: u64,
+    completed: u64,
+    /// The outcome of the most recent write, for whoever waits on a ticket
+    /// that write covered.
+    last_result: Result<(), String>,
+    saved_revision: u64,
+}
+
+/// One thread per store that does the fsync and rename, so a slow disk holds
+/// neither the store lock nor the dispatch thread.
+struct Writer {
+    path: PathBuf,
+    name: String,
+    write: WriteFn,
+    state: Mutex<WriterState>,
+    wake: Condvar,
+    done: Condvar,
+}
+
+impl Writer {
+    fn spawn(path: PathBuf, name: &str, write: WriteFn) -> Arc<Self> {
+        let writer = Arc::new(Self {
+            path,
+            name: name.to_string(),
+            write,
+            state: Mutex::new(WriterState {
+                pending: None,
+                issued: 0,
+                completed: 0,
+                last_result: Ok(()),
+                saved_revision: 0,
+            }),
+            wake: Condvar::new(),
+            done: Condvar::new(),
+        });
+        let worker = writer.clone();
+        std::thread::Builder::new()
+            .name(format!("deck-store-{name}"))
+            .spawn(move || worker.run())
+            .expect("failed to start a store writer");
+        writer
+    }
+
+    fn lock(&self) -> MutexGuard<'_, WriterState> {
+        self.state.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Queue a snapshot and return its ticket.
+    fn enqueue(&self, mut snapshot: Snapshot) -> u64 {
+        let mut state = self.lock();
+        state.issued += 1;
+        let ticket = state.issued;
+        if let Some((_, replaced)) = state.pending.take() {
+            // The replaced snapshot's failure still has to be reported.
+            snapshot.background |= replaced.background;
+            if snapshot.report.is_none() {
+                snapshot.report = replaced.report;
+            }
+        }
+        state.pending = Some((ticket, snapshot));
+        self.wake.notify_all();
+        ticket
+    }
+
+    fn run(&self) {
+        loop {
+            let (ticket, snapshot) = {
+                let mut state = self.lock();
+                loop {
+                    if let Some(next) = state.pending.take() {
+                        break next;
+                    }
+                    state = self.wake.wait(state).unwrap_or_else(|p| p.into_inner());
+                }
+            };
+            let result = (self.write)(&self.path, &snapshot.contents)
+                .map_err(|error| format!("Deck: could not write {}: {error}", self.name));
+            {
+                let mut state = self.lock();
+                state.completed = ticket;
+                if result.is_ok() {
+                    state.saved_revision = state.saved_revision.max(snapshot.revision);
+                }
+                state.last_result = result.clone();
+                self.done.notify_all();
+            }
+            if let Err(error) = result {
+                if snapshot.background {
+                    eprintln!("{error}");
+                    if let Some(report) = snapshot.report {
+                        report();
+                    }
+                }
+            }
+        }
+    }
+
+    /// Block until the write that carries `ticket` (or a newer one) is done.
+    fn wait(&self, ticket: u64) -> Result<(), String> {
+        let mut state = self.lock();
+        while state.completed < ticket {
+            state = self.done.wait(state).unwrap_or_else(|p| p.into_inner());
+        }
+        state.last_result.clone()
+    }
+
+    fn issued(&self) -> u64 {
+        self.lock().issued
+    }
+
+    fn saved_revision(&self) -> u64 {
+        self.lock().saved_revision
     }
 }
 
@@ -178,6 +320,7 @@ impl StoreHandle {
         let mut store = self.lock();
         store.assert_writable()?;
         store.data.insert(key.to_string(), value);
+        store.revision += 1;
         self.schedule_save(store);
         Ok(())
     }
@@ -188,16 +331,23 @@ impl StoreHandle {
         // `shift_remove` keeps the order of the remaining keys, as the
         // object rest spread in `store.ts` does.
         store.data.shift_remove(key);
+        store.revision += 1;
         self.schedule_save(store);
         Ok(())
     }
 
-    /// Flush now and report this attempt's outcome to the caller.
+    /// Flush now and return this write's outcome to the caller. The caller
+    /// waits for the disk, but the store lock is released while it does.
     pub fn save(&self) -> Result<(), String> {
-        let mut store = self.lock();
-        store.assert_writable()?;
-        store.generation += 1;
-        store.write_now()
+        let (writer, ticket) = {
+            let mut store = self.lock();
+            store.assert_writable()?;
+            // Cancels a debounced write still sleeping: this one covers it.
+            store.timer += 1;
+            let ticket = store.enqueue(false);
+            (store.writer.clone(), ticket)
+        };
+        writer.wait(ticket)
     }
 
     /// Change without scheduling: the caller saves explicitly right after.
@@ -205,44 +355,38 @@ impl StoreHandle {
         let mut store = self.lock();
         store.assert_writable()?;
         store.data.insert(key.to_string(), value);
-        store.dirty = true;
+        store.revision += 1;
         Ok(())
     }
 
     fn schedule_save(&self, mut store: MutexGuard<'_, JsonStore>) {
-        store.generation += 1;
-        store.dirty = true;
         if store.autosave_ms == 0 {
-            let result = store.write_now();
-            let report = store.on_write_failed.clone();
-            drop(store);
-            report_failure(result, report);
+            store.enqueue(true);
             return;
         }
-        let generation = store.generation;
+        store.timer += 1;
+        let timer = store.timer;
         let delay = Duration::from_millis(store.autosave_ms);
         drop(store);
         let handle = self.clone();
         std::thread::spawn(move || {
             std::thread::sleep(delay);
             let mut store = handle.lock();
-            if store.generation != generation || !store.dirty {
-                return;
+            if store.timer == timer && store.readable {
+                store.enqueue(true);
             }
-            let result = store.write_now();
-            let report = store.on_write_failed.clone();
-            drop(store);
-            report_failure(result, report);
         });
     }
-}
 
-fn report_failure(result: Result<(), String>, report: Option<WriteFailed>) {
-    if let Err(error) = result {
-        eprintln!("{error}");
-        if let Some(report) = report {
-            report();
+    /// Queue a write if this store has changes no write has saved, and return
+    /// the newest ticket to wait for (including writes already in flight).
+    fn flush_ticket(&self) -> u64 {
+        let mut store = self.lock();
+        if store.readable && store.revision > store.writer.saved_revision() {
+            store.timer += 1;
+            store.enqueue(false);
         }
+        store.writer.issued()
     }
 }
 
@@ -283,6 +427,7 @@ pub fn write_atomically(path: &Path, contents: &str) -> io::Result<()> {
 /// copies of one file.
 pub struct StoreRegistry {
     base: PathBuf,
+    write: WriteFn,
     stores: Mutex<HashMap<String, StoreHandle>>,
     /// Files a renderer opened with `store_load`. `store_get` and friends
     /// answer nothing for any other file, as `openStores` does in
@@ -290,10 +435,18 @@ pub struct StoreRegistry {
     loaded: Mutex<HashSet<String>>,
 }
 
+/// How a store's bytes reach the disk; `write_atomically` outside tests.
+pub type WriteFn = Arc<dyn Fn(&Path, &str) -> io::Result<()> + Send + Sync>;
+
 impl StoreRegistry {
     pub fn new(base: PathBuf) -> Self {
+        Self::with_writer(base, Arc::new(write_atomically))
+    }
+
+    pub fn with_writer(base: PathBuf, write: WriteFn) -> Self {
         Self {
             base,
+            write,
             stores: Mutex::new(HashMap::new()),
             loaded: Mutex::new(HashSet::new()),
         }
@@ -311,6 +464,7 @@ impl StoreRegistry {
             self.base.join(file),
             file,
             autosave_ms,
+            self.write.clone(),
         ))));
         stores.insert(file.to_string(), handle.clone());
         handle
@@ -332,8 +486,9 @@ impl StoreRegistry {
             .cloned()
     }
 
-    /// Flush every store with unsaved changes, once, on quit. A locked store
-    /// is skipped: it has nothing it may write.
+    /// Flush every store on quit: queue a write for unsaved changes (a
+    /// debounced one still sleeping included) and wait for every write in
+    /// flight. A locked store is skipped: it has nothing it may write.
     pub fn save_all(&self) {
         let stores: Vec<StoreHandle> = self
             .stores
@@ -342,13 +497,18 @@ impl StoreRegistry {
             .values()
             .cloned()
             .collect();
-        for handle in stores {
-            let mut store = handle.lock();
-            if store.readable && store.dirty {
-                store.generation += 1;
-                if let Err(error) = store.write_now() {
-                    eprintln!("Deck: a store failed to flush on quit: {error}");
-                }
+        let tickets: Vec<(Arc<Writer>, u64)> = stores
+            .iter()
+            .map(|handle| {
+                // Two statements: a lock guard in the tuple would live until
+                // `flush_ticket` locks again.
+                let writer = handle.lock().writer.clone();
+                (writer, handle.flush_ticket())
+            })
+            .collect();
+        for (writer, ticket) in tickets {
+            if let Err(error) = writer.wait(ticket) {
+                eprintln!("Deck: a store failed to flush on quit: {error}");
             }
         }
     }
@@ -422,6 +582,7 @@ pub fn store_load(
     }
     let state = store.load_state();
     if seeded {
+        store.revision += 1;
         handle.schedule_save(store);
     } else {
         drop(store);
@@ -722,14 +883,141 @@ mod tests {
             &json!({ "file": "logo.json", "key": "k", "value": 1 }),
         )
         .unwrap();
-        assert_eq!(failures.load(Ordering::SeqCst), 1);
+        wait_until(|| failures.load(Ordering::SeqCst) == 1);
+        // An explicit save rejects to its caller instead of reporting.
         assert!(store_save(&registry, &json!({ "file": "logo.json" })).is_err());
+        assert_eq!(failures.load(Ordering::SeqCst), 1);
         // The failed write left no temp file behind.
         let names: Vec<String> = fs::read_dir(dir.path())
             .unwrap()
             .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
         assert_eq!(names, vec!["logo.json".to_string()]);
+    }
+
+    fn wait_until(mut done: impl FnMut() -> bool) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !done() {
+            assert!(std::time::Instant::now() < deadline, "timed out");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    /// A disk that blocks every write until `open` is called, counting writes.
+    struct GatedDisk {
+        open: Arc<(Mutex<bool>, std::sync::Condvar)>,
+        writes: Arc<AtomicUsize>,
+    }
+
+    impl GatedDisk {
+        fn new() -> Self {
+            Self {
+                open: Arc::new((Mutex::new(false), std::sync::Condvar::new())),
+                writes: Arc::new(AtomicUsize::new(0)),
+            }
+        }
+
+        fn write_fn(&self) -> WriteFn {
+            let open = self.open.clone();
+            let writes = self.writes.clone();
+            Arc::new(move |path: &Path, contents: &str| {
+                writes.fetch_add(1, Ordering::SeqCst);
+                let (lock, cvar) = &*open;
+                let mut is_open = lock.lock().unwrap();
+                while !*is_open {
+                    is_open = cvar.wait(is_open).unwrap();
+                }
+                write_atomically(path, contents)
+            })
+        }
+
+        fn open(&self) {
+            let (lock, cvar) = &*self.open;
+            *lock.lock().unwrap() = true;
+            cvar.notify_all();
+        }
+    }
+
+    fn set_within_a_second(registry: &Arc<StoreRegistry>, value: i64) {
+        let (done, finished) = std::sync::mpsc::channel();
+        let registry = registry.clone();
+        std::thread::spawn(move || {
+            let payload = json!({ "file": "presets.json", "key": "k", "value": value });
+            done.send(store_set(&registry, &payload)).unwrap();
+        });
+        finished
+            .recv_timeout(std::time::Duration::from_secs(1))
+            .expect("store_set waited for the disk")
+            .unwrap();
+    }
+
+    #[test]
+    fn a_slow_disk_does_not_hold_the_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let disk = GatedDisk::new();
+        let registry = Arc::new(StoreRegistry::with_writer(
+            dir.path().to_path_buf(),
+            disk.write_fn(),
+        ));
+        load(&registry, "presets.json", json!({})).unwrap();
+        set_within_a_second(&registry, 1);
+        wait_until(|| disk.writes.load(Ordering::SeqCst) == 1);
+        // The write is stuck on the disk; the store still answers and changes.
+        set_within_a_second(&registry, 2);
+        assert_eq!(get(&registry, "presets.json", "k"), Some(json!(2)));
+        disk.open();
+        store_save(&registry, &json!({ "file": "presets.json" })).unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.path().join("presets.json")).unwrap(),
+            "{\n  \"k\": 2\n}"
+        );
+    }
+
+    #[test]
+    fn queued_background_writes_coalesce_to_the_newest() {
+        let dir = tempfile::tempdir().unwrap();
+        let disk = GatedDisk::new();
+        let registry = Arc::new(StoreRegistry::with_writer(
+            dir.path().to_path_buf(),
+            disk.write_fn(),
+        ));
+        load(&registry, "presets.json", json!({})).unwrap();
+        set_within_a_second(&registry, 1);
+        wait_until(|| disk.writes.load(Ordering::SeqCst) == 1);
+        for value in 2..=20 {
+            set_within_a_second(&registry, value);
+        }
+        disk.open();
+        store_save(&registry, &json!({ "file": "presets.json" })).unwrap();
+        // The first write, then one for everything queued behind it (the
+        // save joins the queued snapshot when it is still waiting).
+        assert!(disk.writes.load(Ordering::SeqCst) <= 3);
+        assert_eq!(
+            fs::read_to_string(dir.path().join("presets.json")).unwrap(),
+            "{\n  \"k\": 20\n}"
+        );
+    }
+
+    #[test]
+    fn save_all_flushes_a_pending_debounced_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = StoreRegistry::new(dir.path().to_path_buf());
+        store_load(
+            &registry,
+            &json!({ "file": "session.json", "defaults": {}, "autoSave": 60000 }),
+            quiet(),
+        )
+        .unwrap();
+        store_set(
+            &registry,
+            &json!({ "file": "session.json", "key": "window:main", "value": 1 }),
+        )
+        .unwrap();
+        registry.save_all();
+        assert_eq!(
+            fs::read_to_string(dir.path().join("session.json")).unwrap(),
+            "{\n  \"window:main\": 1\n}"
+        );
     }
 
     #[test]

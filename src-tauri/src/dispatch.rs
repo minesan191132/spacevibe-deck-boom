@@ -541,6 +541,11 @@ mod tests {
             json!({ "file": "logo.json", "key": "logo", "value": 1 }),
         )
         .unwrap();
+        // The write runs on the store's writer thread; wait for its report.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while emit.sent.lock().unwrap().len() < 2 && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
         assert_eq!(
             *emit.sent.lock().unwrap(),
             vec![
