@@ -20,6 +20,11 @@ pub enum Key {
     Insert,
     Delete,
     F(u8),
+    /// The character the keyboard layout produces for the key, letters in
+    /// either case. Ctrl maps both cases of a letter to the same control code;
+    /// with Alt and Shift an ASCII letter is sent upper case whichever case
+    /// was passed. Without Ctrl or Alt it encodes to nothing: the character
+    /// arrives as text.
     Char(char),
 }
 

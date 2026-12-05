@@ -198,7 +198,7 @@ fn keys_during_composition_send_nothing() {
         press(Key::Backspace, NONE),
         press(Key::Enter, NONE),
         press(Key::ArrowLeft, NONE),
-        press(Key::C, CTRL),
+        press(Key::D, CTRL),
         ime(ImeEvent::Preedit("vi".into())),
         ime(ImeEvent::Disabled),
         ime(ImeEvent::Commit("vi".into())),

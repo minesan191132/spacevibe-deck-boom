@@ -68,6 +68,10 @@ Gates: `cargo fmt --check`, `cargo test`, `cargo clippy --all-targets -- -D warn
   - Ctrl+Insert arrives as Copy.
   - Shift+Insert arrives as Paste.
   - Ctrl+V with an empty clipboard sends nothing. A terminal would send `^V`.
+- AltGr typed as left Ctrl+Alt sends a control code instead of the character (German
+  Ctrl+Alt+Q sends `ESC ^Q`, not `@`). Winit only removes Ctrl and Alt while the right Alt key is
+  held, and egui-winit drops the text of any key pressed with Ctrl. The right Alt key works.
+- Copy, Cut and Paste are handled during an input-method composition too; other keys are not.
 - Ctrl+Plus, Ctrl+Minus and Ctrl+0 zoom the whole UI instead of reaching the program.
 - Ctrl with a digit, `/`, `_`, `@`, `^` or `?` sends nothing.
 - A preedit is drawn as one run of text. It is not split onto grid cells.
