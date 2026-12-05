@@ -27,16 +27,20 @@ fn screen(session: &Session) -> String {
     screen_lines(session).join("\n")
 }
 
+/// Drop gives up on a stuck shell or PTY after 2 s, so only a drop faster than
+/// that shows both were really closed.
+const CLEAN_DROP: Duration = Duration::from_millis(1500);
+
 /// Drops on another thread so that a hang fails the test instead of stalling it.
-fn drop_within(session: Session, limit: Duration) {
+fn drop_cleanly(session: Session) {
     let (done, finished) = mpsc::channel();
     thread::spawn(move || {
         drop(session);
         let _ = done.send(());
     });
     finished
-        .recv_timeout(limit)
-        .expect("dropping the session hung");
+        .recv_timeout(CLEAN_DROP)
+        .expect("dropping the session hung or abandoned the shell or PTY");
 }
 
 #[test]
@@ -57,7 +61,7 @@ fn a_command_runs_and_the_session_drops_promptly() {
     );
     assert!(wakes.load(Ordering::SeqCst) > 0);
     assert!(!session.has_exited());
-    drop_within(session, Duration::from_secs(5));
+    drop_cleanly(session);
 }
 
 #[test]
@@ -76,7 +80,7 @@ fn the_pane_environment_reaches_the_shell() {
         "no environment line; screen:\n{}",
         screen(&session)
     );
-    drop_within(session, Duration::from_secs(5));
+    drop_cleanly(session);
 }
 
 #[test]
@@ -88,7 +92,7 @@ fn a_shell_that_exits_is_reported() {
         "still running; screen:\n{}",
         screen(&session)
     );
-    drop_within(session, Duration::from_secs(5));
+    drop_cleanly(session);
 }
 
 #[test]
@@ -111,11 +115,11 @@ fn resizing_and_dropping_during_streaming_output_is_safe() {
         thread::sleep(Duration::from_millis(50));
         session.engine().snapshot();
     }
-    drop_within(session, Duration::from_secs(5));
+    drop_cleanly(session);
 }
 
 #[test]
 fn dropping_right_after_spawn_does_not_hang() {
     let session = Session::spawn(0, 0, || {}).unwrap();
-    drop_within(session, Duration::from_secs(5));
+    drop_cleanly(session);
 }
