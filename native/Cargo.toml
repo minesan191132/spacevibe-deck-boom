@@ -1,0 +1,11 @@
+[package]
+name = "spacevibe-deck"
+version = "2.13.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+anyhow = "1"
+eframe = "0.31"
+portable-pty = "0.9"
+vt100 = "0.15"

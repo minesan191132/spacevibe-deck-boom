@@ -58,3 +58,6 @@ dist-electron/
 /deck-primary-contrast-8-proposal.png
 .vercel
 .env*
+
+# Native Rust app build output.
+native/target/
