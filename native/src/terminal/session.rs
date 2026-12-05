@@ -1,17 +1,24 @@
 //! A shell in a PTY, feeding an [`Engine`].
 
-use std::io::{ErrorKind, Read, Write};
+use std::io::{ErrorKind, Read};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
 
 use anyhow::{anyhow, Result};
-use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
+use portable_pty::{native_pty_system, Child, ChildKiller, CommandBuilder, MasterPty, PtySize};
 
+use super::input::{input_queue, InputSender};
 use super::Engine;
 
 pub const SCROLLBACK_LINES: usize = 10_000;
+
+/// Replies the program has not read yet; more than any honest query needs.
+const REPLY_BUDGET: usize = 64 * 1024;
+
+/// How long a shell has to die when asked before it is forced to.
+const KILL_GRACE: Duration = Duration::from_millis(500);
 
 /// ConPTY stores both dimensions in signed 16-bit coordinates.
 const MAX_DIMENSION: u16 = i16::MAX as u16;
@@ -35,10 +42,12 @@ type Wake = Arc<Mutex<Box<dyn Fn() + Send>>>;
 pub struct Session {
     engine: Arc<Mutex<Engine>>,
     /// Feeds the writer thread, so that no caller ever blocks on a full pipe.
-    input: mpsc::Sender<Vec<u8>>,
+    input: InputSender,
     /// Present until the session is dropped.
     master: Option<Box<dyn MasterPty + Send>>,
     killer: Box<dyn ChildKiller + Send + Sync>,
+    #[cfg(unix)]
+    shell_pid: Option<u32>,
     size: (u16, u16),
     exited: Arc<AtomicBool>,
     closing: Arc<AtomicBool>,
@@ -71,28 +80,25 @@ impl Session {
         let command = shell_command()?;
         let pair = native_pty_system().openpty(pty_size(size))?;
         let mut reader = pair.master.try_clone_reader()?;
-        let mut writer = pair.master.take_writer()?;
+        let writer = pair.master.take_writer()?;
 
         let engine = Arc::new(Mutex::new(Engine::new(size.0, size.1, SCROLLBACK_LINES)));
         let wake: Wake = Arc::new(Mutex::new(Box::new(wake)));
         let exited = Arc::new(AtomicBool::new(false));
         let closing = Arc::new(AtomicBool::new(false));
-        let (input, queued) = mpsc::channel::<Vec<u8>>();
+        let (input, queued) = input_queue(REPLY_BUDGET);
 
         thread::Builder::new()
             .name("terminal-input".into())
-            .spawn(move || {
-                for bytes in queued {
-                    if writer
-                        .write_all(&bytes)
-                        .and_then(|()| writer.flush())
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
-            })?;
+            .spawn(move || queued.write_to(writer))?;
 
+        // This thread ends when the PTY reports EOF or an error, which takes
+        // every process holding the slave side to be gone; it and the writer,
+        // whose queue it keeps open, then close their copies of the master.
+        // Dropping the session kills the shell, but on Unix a process that
+        // outlives it and kept the terminal (a daemon, a job ignoring `SIGHUP`)
+        // leaves both threads parked until it exits. They are detached and hold
+        // up nothing.
         thread::Builder::new()
             .name("terminal-output".into())
             .spawn({
@@ -122,24 +128,25 @@ impl Session {
                         // ConPTY opens with a cursor position query and shows
                         // nothing until it is answered.
                         if !replies.is_empty() {
-                            let _ = replies_to.send(replies);
+                            replies_to.reply(replies);
                         }
                         lock(&wake)();
                     }
                 }
             })?;
 
-        let mut child = pair.slave.spawn_command(command)?;
-        drop(pair.slave);
-        let killer = child.clone_killer();
-
         // Output does not end when the shell does on Windows, so exit is
-        // watched on the process itself.
+        // watched on the process itself. The watcher starts first: if it cannot,
+        // there is no shell yet to leak.
+        let (child_sender, child_receiver) = mpsc::channel::<Box<dyn Child + Send + Sync>>();
         let (reaped_sender, reaped) = mpsc::channel();
         thread::Builder::new().name("terminal-exit".into()).spawn({
             let exited = exited.clone();
             let closing = closing.clone();
             move || {
+                let Ok(mut child) = child_receiver.recv() else {
+                    return;
+                };
                 let _ = child.wait();
                 exited.store(true, Ordering::SeqCst);
                 let _ = reaped_sender.send(());
@@ -149,11 +156,24 @@ impl Session {
             }
         })?;
 
+        let child = pair.slave.spawn_command(command)?;
+        drop(pair.slave);
+        let killer = child.clone_killer();
+        #[cfg(unix)]
+        let shell_pid = child.process_id();
+        if let Err(mpsc::SendError(mut child)) = child_sender.send(child) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(anyhow!("The terminal could not watch its shell"));
+        }
+
         Ok(Session {
             engine,
             input,
             master: Some(pair.master),
             killer,
+            #[cfg(unix)]
+            shell_pid,
             size,
             exited,
             closing,
@@ -163,9 +183,11 @@ impl Session {
 
     /// Queues input for the shell.
     pub fn send(&self, bytes: &[u8]) -> Result<()> {
-        self.input
-            .send(bytes.to_vec())
-            .map_err(|_| anyhow!("The terminal no longer accepts input"))
+        if self.input.send(bytes.to_vec()) {
+            Ok(())
+        } else {
+            Err(anyhow!("The terminal no longer accepts input"))
+        }
     }
 
     /// Resizes the screen and the PTY. Cheap when the size has not changed.
@@ -190,7 +212,7 @@ impl Session {
         engine.flush_expired_sync();
         let replies = engine.take_replies();
         if !replies.is_empty() {
-            let _ = self.input.send(replies);
+            self.input.reply(replies);
         }
         engine
     }
@@ -204,8 +226,25 @@ impl Drop for Session {
     fn drop(&mut self) {
         self.closing.store(true, Ordering::SeqCst);
         if !self.has_exited() {
-            let _ = self.killer.kill();
-            let _ = self.reaped.recv_timeout(SHUTDOWN_LIMIT);
+            #[cfg(unix)]
+            let hard = {
+                let shell = self.shell_pid;
+                let master = self.master.as_deref();
+                move || kill_groups(shell, master.and_then(|pty| pty.process_group_leader()))
+            };
+            // Windows terminates outright; there is nothing harder to try.
+            #[cfg(not(unix))]
+            let hard = || {};
+            let killer = &mut self.killer;
+            stop(
+                || {
+                    let _ = killer.kill();
+                },
+                hard,
+                &self.reaped,
+                KILL_GRACE,
+                SHUTDOWN_LIMIT - KILL_GRACE,
+            );
         }
         let Some(master) = self.master.take() else {
             return;
@@ -278,6 +317,102 @@ fn find_powershell(
             .map(|directory| directory.join(name))
             .find(|path| path.is_absolute() && is_file(path))
     })
+}
+
+/// Asks the shell to die, forces it if it is not reaped within `grace`, then
+/// waits at most `limit` more.
+fn stop(
+    soft: impl FnOnce(),
+    hard: impl FnOnce(),
+    reaped: &mpsc::Receiver<()>,
+    grace: Duration,
+    limit: Duration,
+) {
+    soft();
+    if reaped.recv_timeout(grace).is_err() {
+        hard();
+        let _ = reaped.recv_timeout(limit);
+    }
+}
+
+/// `SIGKILL` for the shell's process group and the foreground job's. The PTY
+/// layer calls `setsid` before exec, so the shell's pid is its group id. Its own
+/// killer only sends `SIGHUP`, which a program may ignore. `kill(1)` saves a
+/// dependency on `libc` for one call.
+#[cfg(unix)]
+fn kill_groups(shell: Option<u32>, foreground: Option<i32>) {
+    let shell = shell.and_then(|pid| i32::try_from(pid).ok());
+    // Group 1 and below would signal far more than this pane.
+    for group in [shell, foreground]
+        .into_iter()
+        .flatten()
+        .filter(|id| *id > 1)
+    {
+        let _ = std::process::Command::new("kill")
+            .args(["-s", "KILL", "--", &format!("-{group}")])
+            .status();
+    }
+}
+
+#[cfg(test)]
+mod stop_tests {
+    use std::cell::RefCell;
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    use super::stop;
+
+    #[test]
+    fn a_shell_that_dies_politely_is_not_forced() {
+        let (died, reaped) = mpsc::channel();
+        let mut forced = false;
+        stop(
+            || died.send(()).unwrap(),
+            || forced = true,
+            &reaped,
+            Duration::from_secs(5),
+            Duration::from_secs(5),
+        );
+        assert!(!forced);
+    }
+
+    #[test]
+    fn a_shell_that_ignores_the_request_is_forced_and_reaped() {
+        let (died, reaped) = mpsc::channel();
+        let calls = RefCell::new(Vec::new());
+        let started = Instant::now();
+        stop(
+            || calls.borrow_mut().push("soft"),
+            || {
+                calls.borrow_mut().push("hard");
+                died.send(()).unwrap();
+            },
+            &reaped,
+            Duration::from_millis(100),
+            Duration::from_secs(5),
+        );
+        assert_eq!(*calls.borrow(), ["soft", "hard"]);
+        assert!(started.elapsed() >= Duration::from_millis(100));
+        assert!(started.elapsed() < Duration::from_secs(4));
+        assert!(reaped.try_recv().is_err(), "the reap was waited for");
+    }
+
+    #[test]
+    fn an_unkillable_shell_does_not_hang_the_caller() {
+        let (_never, reaped) = mpsc::channel();
+        let mut forced = false;
+        let started = Instant::now();
+        stop(
+            || {},
+            || forced = true,
+            &reaped,
+            Duration::from_millis(50),
+            Duration::from_millis(100),
+        );
+        assert!(forced);
+        assert!(started.elapsed() >= Duration::from_millis(150));
+        assert!(started.elapsed() < Duration::from_secs(4));
+    }
 }
 
 #[cfg(all(test, windows))]

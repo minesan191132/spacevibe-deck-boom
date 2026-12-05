@@ -8,7 +8,6 @@ use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::{Column, Line, Point, Side};
 use alacritty_terminal::selection::{Selection, SelectionRange, SelectionType};
 use alacritty_terminal::term::cell::{Cell as GridCell, Flags};
-use alacritty_terminal::term::test::TermSize;
 use alacritty_terminal::term::{Config, Term, TermMode, MIN_COLUMNS, MIN_SCREEN_LINES};
 use alacritty_terminal::vte::ansi;
 
@@ -128,11 +127,31 @@ pub struct Engine {
     listener: Listener,
 }
 
-fn grid_size(rows: u16, cols: u16) -> TermSize {
-    TermSize::new(
-        usize::from(cols).max(MIN_COLUMNS),
-        usize::from(rows).max(MIN_SCREEN_LINES),
-    )
+/// The visible size, as the emulator asks for it.
+struct GridSize {
+    lines: usize,
+    columns: usize,
+}
+
+impl Dimensions for GridSize {
+    fn total_lines(&self) -> usize {
+        self.lines
+    }
+
+    fn screen_lines(&self) -> usize {
+        self.lines
+    }
+
+    fn columns(&self) -> usize {
+        self.columns
+    }
+}
+
+fn grid_size(rows: u16, cols: u16) -> GridSize {
+    GridSize {
+        lines: usize::from(rows).max(MIN_SCREEN_LINES),
+        columns: usize::from(cols).max(MIN_COLUMNS),
+    }
 }
 
 impl Engine {
