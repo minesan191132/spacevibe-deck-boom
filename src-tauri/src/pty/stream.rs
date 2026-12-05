@@ -165,7 +165,7 @@ pub fn is_probable_cwd(candidate: &str) -> bool {
 
 /// How many candidates from one batch get a filesystem call. Terminal output
 /// is untrusted and a batch has room for thousands.
-const MAX_CWD_PROBES: usize = 8;
+pub const MAX_CWD_PROBES: usize = 8;
 
 /// The newest candidate that names an existing directory.
 pub fn validate_cwd_candidates(candidates: &[String]) -> Option<String> {

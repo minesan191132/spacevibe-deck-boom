@@ -6,13 +6,15 @@
 //! - the watcher waits on the process, because output does not end when the
 //!   shell does on Windows;
 //! - the emitter sends every event of the pane, so `pty:output` always
-//!   precedes `pty:exit`.
+//!   precedes `pty:exit`. Anything that could make it wait on a disk is given
+//!   to a fifth, the cwd probe.
 //!
 //! Spawn and shutdown follow `native/src/terminal/session.rs` of the native
 //! rewrite.
 
 use std::io::{ErrorKind, Read, Write};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
@@ -21,6 +23,7 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 
 use super::console::{self, Console, Process as Shell, Spawned, Tree};
+use super::probe::CwdProbe;
 use super::stream::{
     validate_cwd_candidates, Flow, ShellEvent, ShellIntegration, Step, Utf8Stream,
 };
@@ -48,16 +51,12 @@ pub struct Pane {
     pub owner: String,
     pub input: Sender<Input>,
     pub flow: Arc<Flow>,
-    process: Mutex<Process>,
+    /// Asked for, perhaps before there was anything to kill.
+    kill_requested: AtomicBool,
+    /// Held while its processes are being ended, so quitting waits for that.
+    tree: Mutex<Option<Tree>>,
     pid: AtomicU32,
     cwd: Mutex<Option<String>>,
-}
-
-#[derive(Default)]
-struct Process {
-    /// Asked for before there was anything to kill.
-    kill_requested: bool,
-    tree: Option<Tree>,
 }
 
 impl Pane {
@@ -67,7 +66,8 @@ impl Pane {
             owner: owner.to_string(),
             input,
             flow: Arc::new(flow),
-            process: Mutex::default(),
+            kill_requested: AtomicBool::new(false),
+            tree: Mutex::default(),
             pid: AtomicU32::new(0),
             cwd: Mutex::new(None),
         }
@@ -83,28 +83,48 @@ impl Pane {
         lock(&self.cwd).clone()
     }
 
-    /// End the pane's whole process tree. Never blocks on the page or the PTY.
-    pub fn kill(&self) {
+    /// The first half of a kill, which never waits: the pane's output is no
+    /// longer wanted and a shell not yet running will not be left to run.
+    pub fn request_kill(&self) {
+        self.kill_requested.store(true, Ordering::SeqCst);
         self.flow.close();
-        let mut process = lock(&self.process);
-        process.kill_requested = true;
-        if let Some(tree) = process.tree.as_mut() {
-            tree.terminate();
+    }
+
+    /// The second half: end the shell and what it started. Walks the process
+    /// table, so it belongs off any thread that orders calls.
+    pub fn end_processes(&self) {
+        let mut tree = lock(&self.tree);
+        if let Some(tree) = tree.take() {
+            end(tree);
         }
     }
 
-    fn adopt(&self, mut tree: Tree) {
-        let mut process = lock(&self.process);
-        if process.kill_requested {
-            tree.terminate();
-        }
-        process.tree = Some(tree);
+    /// Both halves, for a caller that must not return before the second.
+    pub fn kill(&self) {
+        self.request_kill();
+        self.end_processes();
     }
 
-    /// The shell has exited: closing the job ends whatever it left behind.
+    fn adopt(&self, tree: Tree) {
+        let mut held = lock(&self.tree);
+        if self.kill_requested.load(Ordering::SeqCst) {
+            end(tree);
+        } else {
+            *held = Some(tree);
+        }
+    }
+
+    /// The shell has exited by itself: whatever it left behind stays.
     fn release(&self) {
-        lock(&self.process).tree = None;
+        if let Some(tree) = lock(&self.tree).take() {
+            tree.release();
+        }
     }
+}
+
+fn end(mut tree: Tree) {
+    tree.terminate();
+    tree.release();
 }
 
 pub struct Request {
@@ -112,6 +132,8 @@ pub struct Request {
     pub cols: u16,
     pub rows: u16,
     pub cwd: Option<String>,
+    /// Run instead of the shell the machine would choose.
+    pub shell: Option<PathBuf>,
 }
 
 type Master = Arc<Mutex<Option<Console>>>;
@@ -173,7 +195,10 @@ fn open(
     request: &Request,
     emit: Arc<dyn Emit>,
 ) -> Result<(Master, Box<dyn Write + Send>), String> {
-    let command = shell::command(&request.version, pane.id, request.cwd.as_deref())?;
+    let mut command = shell::command(&request.version, pane.id, request.cwd.as_deref())?;
+    if let Some(program) = &request.shell {
+        command.program = program.clone();
+    }
     let failed = |error: &dyn std::fmt::Display| format!("Deck: could not start a shell: {error}");
     let Spawned {
         reader,
@@ -255,7 +280,24 @@ fn watch(mut process: Shell, pane: &Pane, master: &Master) {
     drop(closing);
 }
 
-fn emit_until_exit(manager: &PtyManager, pane: &Pane, emit: &dyn Emit) {
+/// The thread that checks what a pane's shell says its directory is. It holds
+/// the pane weakly: a probe stuck on a dead share must not keep it alive.
+fn probe_for(pane: &Arc<Pane>) -> Option<CwdProbe> {
+    let weak = Arc::downgrade(pane);
+    CwdProbe::start(
+        format!("deck-pty-{}-cwd", pane.id),
+        validate_cwd_candidates,
+        move |cwd| {
+            if let Some(pane) = weak.upgrade() {
+                *lock(&pane.cwd) = Some(cwd);
+            }
+        },
+    )
+    .inspect_err(|error| eprintln!("Deck: a pane cannot follow its directory: {error}"))
+    .ok()
+}
+
+fn emit_until_exit(manager: &PtyManager, pane: &Arc<Pane>, emit: &dyn Emit) {
     let mut decoder = Utf8Stream::default();
     let mut integration = ShellIntegration::default();
     let id = pane.id;
@@ -266,6 +308,7 @@ fn emit_until_exit(manager: &PtyManager, pane: &Pane, emit: &dyn Emit) {
         }
     };
     let mut sent_at: Option<Instant> = None;
+    let mut probe: Option<CwdProbe> = None;
     loop {
         if let Some(at) = sent_at {
             thread::sleep(OUTPUT_PACE.saturating_sub(at.elapsed()));
@@ -288,8 +331,13 @@ fn emit_until_exit(manager: &PtyManager, pane: &Pane, emit: &dyn Emit) {
                         ShellEvent::CurrentDirectory(path) => directories.push(path),
                     }
                 }
-                if let Some(cwd) = validate_cwd_candidates(&directories) {
-                    *lock(&pane.cwd) = Some(cwd);
+                if !directories.is_empty() {
+                    if probe.is_none() {
+                        probe = probe_for(pane);
+                    }
+                    if let Some(probe) = &probe {
+                        probe.submit(directories);
+                    }
                 }
                 send(text, bytes.len());
                 sent_at = Some(Instant::now());

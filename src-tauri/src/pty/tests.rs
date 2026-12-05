@@ -77,7 +77,7 @@ fn spawn_and_resize_payloads_are_validated_as_electron_validates_them() {
         Err("Pane #9 is not registered".into())
     );
     // A pane that is already gone is killed already.
-    assert_eq!(manager.kill("main", &json!({ "id": 9 })), Ok(None));
+    assert_eq!(host.kill("main", 9), Ok(None));
     for payload in [
         json!(null),
         json!({ "ids": 1 }),
@@ -90,6 +90,30 @@ fn spawn_and_resize_payloads_are_validated_as_electron_validates_them() {
             "{payload}"
         );
     }
+}
+
+/// The channel runs on the thread that releases every call in order; ending a
+/// process tree must not hold it.
+#[cfg(windows)]
+#[test]
+fn killing_a_pane_answers_from_another_thread() {
+    let host = Host::fresh();
+    let id = host.spawn("main", Value::Null);
+    let (sender, answered) = mpsc::channel();
+    let page: Arc<dyn Emit> = host.page.clone();
+    route(
+        &host.manager,
+        page,
+        "main",
+        "kill_pty",
+        &json!({ "id": id }),
+        Box::new(move |reply| {
+            let _ = sender.send((reply, std::thread::current().id()));
+        }),
+    );
+    let (reply, thread) = answered.recv_timeout(PATIENCE).unwrap();
+    assert_eq!(reply, Ok(None));
+    assert_ne!(thread, std::thread::current().id());
 }
 
 #[test]
@@ -159,6 +183,17 @@ impl Host {
         }
     }
 
+    /// Panes on Windows PowerShell 5.1, whose children join the pane's job.
+    /// Those of a PowerShell installed from the Store never do, so it cannot
+    /// show what the job does to them.
+    fn inbox() -> Host {
+        let system = std::env::var_os("SystemRoot").unwrap();
+        Host::new(&PtyManager::with_shell(
+            std::path::PathBuf::from(system)
+                .join(r"System32\WindowsPowerShell\v1.0\powershell.exe"),
+        ))
+    }
+
     fn fresh() -> Host {
         Host::new(&PtyManager::new("2.13.0".into()))
     }
@@ -192,6 +227,19 @@ impl Host {
             .unwrap();
         self.manager.acknowledge(window, id, 0);
         id
+    }
+
+    /// `kill_pty`, waited for: it answers from the reaper.
+    fn kill(&self, window: &str, id: u64) -> Reply {
+        let (sender, answered) = mpsc::channel();
+        self.manager.kill(
+            window,
+            &json!({ "id": id }),
+            Box::new(move |reply| {
+                let _ = sender.send(reply);
+            }),
+        );
+        answered.recv_timeout(PATIENCE).unwrap()
     }
 
     fn type_line(&self, id: u64, line: &str) {
@@ -252,7 +300,7 @@ impl Host {
 mod real_shell {
     use windows_sys::Win32::Foundation::{CloseHandle, WAIT_TIMEOUT};
     use windows_sys::Win32::System::Threading::{
-        OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE,
+        OpenProcess, TerminateProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
     };
 
     use super::*;
@@ -368,7 +416,7 @@ mod real_shell {
                 "The requested working directory is unavailable: {missing}"
             ))
         );
-        assert_eq!(host.manager.kill("main", &json!({ "id": 1 })), Ok(None));
+        assert_eq!(host.kill("main", 1), Ok(None));
         host.exit_of(1);
         // A failed spawn used 2.
         assert_eq!(host.spawn("main", Value::Null), 3);
@@ -389,7 +437,7 @@ mod real_shell {
                 .resize("deck-1", &json!({ "id": id, "cols": 10, "rows": 10 })),
             refused
         );
-        assert_eq!(host.manager.kill("deck-1", &json!({ "id": id })), refused);
+        assert_eq!(host.kill("deck-1", id), refused);
         host.manager.close_window("deck-1");
         host.ready(id);
         assert!(alive(host.manager.pid_of(id).unwrap()));
@@ -403,10 +451,98 @@ mod real_shell {
         let shell = host.manager.pid_of(id).unwrap();
         let child = grandchild(&host, id);
         assert!(alive(shell) && alive(child));
-        assert_eq!(host.manager.kill("main", &json!({ "id": id })), Ok(None));
+        assert_eq!(host.kill("main", id), Ok(None));
         host.exit_of(id);
         host.wait("the shell to die", |_| !alive(shell));
         host.wait("the grandchild to die", |_| !alive(child));
+    }
+
+    /// Ends a process a test left running on purpose.
+    fn end(pid: u32) {
+        // SAFETY: a handle opened here and closed here.
+        unsafe {
+            let handle = OpenProcess(PROCESS_TERMINATE, 0, pid);
+            if !handle.is_null() {
+                TerminateProcess(handle, 1);
+                CloseHandle(handle);
+            }
+        }
+    }
+
+    /// Types `script`, which must print `<tag>=<pid>=`, and answers the pid.
+    fn pid_printed_by(host: &Host, id: u64, tag: &str, script: &str) -> u32 {
+        host.type_line(id, script);
+        let mut pid = None;
+        host.wait(tag, |host| {
+            let output = host.output(id);
+            pid = output
+                .match_indices(&format!("{tag}="))
+                .find_map(|(at, _)| {
+                    let rest = &output[at + tag.len() + 1..];
+                    rest[..rest.find('=')?].parse::<u32>().ok()
+                });
+            pid.is_some()
+        });
+        pid.unwrap()
+    }
+
+    /// `[Diagnostics.Process]::Start` without the shell: the child is a member
+    /// of the pane's job (a `Start-Process` child is not) and has a console of
+    /// its own, so closing the pane's console does not reach it.
+    fn start_info(program: &str, arguments: &str) -> String {
+        format!(
+            "$i = [Diagnostics.ProcessStartInfo]::new('{program}', '{arguments}'); \
+             $i.UseShellExecute = $false; $i.CreateNoWindow = $true; \
+             $c = [Diagnostics.Process]::Start($i)"
+        )
+    }
+
+    #[test]
+    fn a_shell_that_exits_by_itself_leaves_what_it_started() {
+        let host = Host::inbox();
+        let id = host.spawn("main", Value::Null);
+        host.ready(id);
+        let child = pid_printed_by(
+            &host,
+            id,
+            "KEPT",
+            &format!(
+                "{}; 'KEPT={{0}}=' -f $c.Id",
+                start_info("ping.exe", "-n 60 127.0.0.1")
+            ),
+        );
+        host.type_line(id, "exit");
+        host.exit_of(id);
+        std::thread::sleep(Duration::from_millis(500));
+        let survived = alive(child);
+        end(child);
+        assert!(survived);
+    }
+
+    /// `taskkill /T` follows parent links, so it never reaches a process whose
+    /// parent has already gone.
+    #[test]
+    fn killing_a_pane_spares_what_no_parent_link_reaches() {
+        let host = Host::inbox();
+        let id = host.spawn("main", Value::Null);
+        host.ready(id);
+        let orphan = pid_printed_by(
+            &host,
+            id,
+            "ORPHAN",
+            &format!(
+                "{}; $c.WaitForExit(); 'ORPHAN={{0}}=' -f (Get-CimInstance Win32_Process \
+                 -Filter \"ParentProcessId=$($c.Id) and Name='PING.EXE'\").ProcessId",
+                start_info("cmd.exe", "/c start /b ping -n 60 127.0.0.1")
+            ),
+        );
+        let shell = host.manager.pid_of(id).unwrap();
+        host.manager.kill_all();
+        host.wait("the shell", |_| !alive(shell));
+        std::thread::sleep(Duration::from_millis(500));
+        let survived = alive(orphan);
+        end(orphan);
+        assert!(survived);
     }
 
     #[test]

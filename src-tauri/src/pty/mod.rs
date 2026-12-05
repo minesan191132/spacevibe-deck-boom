@@ -6,6 +6,7 @@
 
 #[cfg(windows)]
 mod conpty;
+pub mod probe;
 pub mod session;
 pub mod shell;
 pub mod stream;
@@ -21,8 +22,12 @@ use conpty as console;
 use unix as console;
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
+use std::time::Duration;
 
 use serde_json::{json, Value};
 
@@ -39,12 +44,39 @@ const MAX_DIMENSION: u64 = 32_767;
 /// `Number.MAX_SAFE_INTEGER`.
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 
+/// How long quitting waits for kills already under way.
+const REAP_LIMIT: Duration = Duration::from_secs(5);
+
+type Reaping = Box<dyn FnOnce() + Send>;
+
+/// The thread that ends process trees, so that no thread ordering calls does.
+/// If it cannot be started, its work is done by whoever asked.
+fn reaper() -> Sender<Reaping> {
+    let (sender, jobs) = mpsc::channel::<Reaping>();
+    let started = thread::Builder::new()
+        .name("deck-pty-reap".into())
+        .spawn(move || {
+            for job in jobs {
+                if std::panic::catch_unwind(std::panic::AssertUnwindSafe(job)).is_err() {
+                    eprintln!("Deck: ending a pane failed in the host");
+                }
+            }
+        });
+    if let Err(error) = started {
+        eprintln!("Deck: panes will be ended on the calling thread: {error}");
+    }
+    sender
+}
+
 /// Every live pane. Ids count from 1 and are never reused: a stale message
 /// must not land on a new pane.
 pub struct PtyManager {
     version: String,
+    /// Run instead of the shell the machine would choose.
+    shell: Option<PathBuf>,
     next_id: AtomicU64,
     panes: Mutex<BTreeMap<u64, Arc<Pane>>>,
+    reaper: Sender<Reaping>,
 }
 
 /// A JavaScript number that is a positive safe integer.
@@ -85,6 +117,7 @@ fn spawn_options(version: &str, payload: &Value) -> Result<Request, String> {
         cols,
         rows,
         cwd,
+        shell: None,
     })
 }
 
@@ -100,10 +133,22 @@ fn not_registered(id: Option<&Value>) -> String {
 impl PtyManager {
     /// `version` is what a pane sees as `TERM_PROGRAM_VERSION`.
     pub fn new(version: String) -> Arc<Self> {
+        Self::build(version, None)
+    }
+
+    /// For a test that needs one particular shell.
+    #[cfg(test)]
+    fn with_shell(shell: PathBuf) -> Arc<Self> {
+        Self::build("2.13.0".into(), Some(shell))
+    }
+
+    fn build(version: String, shell: Option<PathBuf>) -> Arc<Self> {
         Arc::new(PtyManager {
             version,
+            shell,
             next_id: AtomicU64::new(1),
             panes: Mutex::default(),
+            reaper: reaper(),
         })
     }
 
@@ -142,10 +187,11 @@ impl PtyManager {
         payload: &Value,
         respond: Respond,
     ) {
-        let request = match spawn_options(&self.version, payload) {
+        let mut request = match spawn_options(&self.version, payload) {
             Ok(request) => request,
             Err(message) => return respond(Err(message)),
         };
+        request.shell = self.shell.clone();
         // Allocated before the spawn: the shell's environment carries it.
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let (input, queued) = session::input_queue();
@@ -174,16 +220,39 @@ impl PtyManager {
         queue(&pane, Input::Resize { cols, rows })
     }
 
-    /// A pane that is already gone is killed already: every window close asks
-    /// for exactly that.
-    pub fn kill(&self, window: &str, payload: &Value) -> Reply {
-        if positive_integer(payload.get("id"))
+    /// Answers once the pane's processes have been ended, from the reaper. A
+    /// pane that is already gone is killed already: every window close asks for
+    /// exactly that.
+    pub fn kill(&self, window: &str, payload: &Value, respond: Respond) {
+        let live = positive_integer(payload.get("id"))
             .and_then(|id| self.pane(id))
-            .is_some()
-        {
-            self.owned(window, payload)?.kill();
+            .is_some();
+        if !live {
+            return respond(Ok(None));
         }
-        Ok(None)
+        match self.owned(window, payload) {
+            Ok(pane) => self.reap(vec![pane], move || respond(Ok(None))),
+            Err(message) => respond(Err(message)),
+        }
+    }
+
+    /// Kill `panes` without waiting, then run `then`.
+    fn reap(&self, panes: Vec<Arc<Pane>>, then: impl FnOnce() + Send + 'static) {
+        for pane in &panes {
+            pane.request_kill();
+        }
+        self.run_on_reaper(Box::new(move || {
+            for pane in &panes {
+                pane.end_processes();
+            }
+            then();
+        }));
+    }
+
+    fn run_on_reaper(&self, job: Reaping) {
+        if let Err(mpsc::SendError(job)) = self.reaper.send(job) {
+            job();
+        }
     }
 
     /// The live panes among `ids`, in the order asked.
@@ -251,16 +320,22 @@ impl PtyManager {
             .filter(|pane| pane.owner == window)
             .cloned()
             .collect();
-        for pane in owned {
-            pane.kill();
-        }
+        self.reap(owned, || {});
     }
 
+    /// For quitting: every pane's processes are ended, and every job
+    /// released, before this returns. The process may be gone right after.
     pub fn kill_all(&self) {
         let all: Vec<_> = self.panes().values().cloned().collect();
         for pane in all {
             pane.kill();
         }
+        // A pane already forgotten may still be on the reaper.
+        let (done, reaped) = mpsc::channel();
+        self.run_on_reaper(Box::new(move || {
+            let _ = done.send(());
+        }));
+        let _ = reaped.recv_timeout(REAP_LIMIT);
     }
 
     /// The pid of a pane's shell, the root of everything it runs.
@@ -314,7 +389,7 @@ pub fn route(
         "spawn_shell" => return manager.spawn(emit, window, payload, respond),
         "write_pty" => manager.write(window, payload),
         "resize_pty" => manager.resize(window, payload),
-        "kill_pty" => manager.kill(window, payload),
+        "kill_pty" => return manager.kill(window, payload, respond),
         "pty_cwds" => manager.cwds(payload),
         "pty_info" => manager.info(payload),
         _ => Err(crate::dispatch::unported_channel(channel)),
