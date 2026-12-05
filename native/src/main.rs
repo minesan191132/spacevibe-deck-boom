@@ -1,13 +1,19 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
-mod terminal;
-
 use eframe::egui::{self, Event, Key, ViewportCommand};
-use terminal::Terminal;
+use spacevibe_deck::terminal::Session;
+
+fn contents(session: &Session) -> String {
+    let snapshot = session.engine().snapshot();
+    (0..snapshot.lines.len())
+        .map(|row| snapshot.line_text(row))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
 
 #[derive(Default)]
 struct Deck {
-    panes: Vec<Terminal>,
+    panes: Vec<Session>,
     active: usize,
     error: Option<String>,
     confirm_exit: bool,
@@ -16,7 +22,8 @@ struct Deck {
 
 impl Deck {
     fn open(&mut self, ctx: &egui::Context) {
-        match Terminal::open(ctx.clone()) {
+        let repaint = ctx.clone();
+        match Session::spawn(24, 80, move || repaint.request_repaint()) {
             Ok(pane) => {
                 self.active = self.panes.len();
                 self.panes.push(pane);
@@ -106,7 +113,7 @@ impl eframe::App for Deck {
                     ui.painter().with_clip_rect(rect).text(
                         rect.min,
                         egui::Align2::LEFT_TOP,
-                        pane.contents(),
+                        contents(pane),
                         font,
                         ui.visuals().text_color(),
                     );
@@ -125,15 +132,16 @@ impl eframe::App for Deck {
                         ctx.send_viewport_cmd(ViewportCommand::Close);
                     }
                 });
-        } else if let Some(pane) = self.panes.get_mut(self.active) {
-            ctx.input(|input| {
-                for bytes in input.events.iter().filter_map(input_bytes) {
-                    if let Err(error) = pane.send(&bytes) {
-                        self.error = Some(error.to_string());
-                        break;
-                    }
+        } else if let Some(pane) = self.panes.get(self.active) {
+            // Collected first: sending must not happen under egui's input lock.
+            let input: Vec<Vec<u8>> =
+                ctx.input(|input| input.events.iter().filter_map(input_bytes).collect());
+            for bytes in input {
+                if let Err(error) = pane.send(&bytes) {
+                    self.error = Some(error.to_string());
+                    break;
                 }
-            });
+            }
         }
     }
 }

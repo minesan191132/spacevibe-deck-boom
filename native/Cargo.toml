@@ -5,7 +5,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
+alacritty_terminal = "0.26"
 anyhow = "1"
 eframe = "0.31"
 portable-pty = "0.9"
-vt100 = "0.15"
