@@ -43,6 +43,8 @@
   // acknowledgement per pane travels at a time; bytes taken meanwhile ride the
   // next one.
   const unacknowledged = new Map();
+  // An acknowledgement nobody answers must not hold back the ones behind it.
+  const ACKNOWLEDGE_TIMEOUT_MS = 2000;
 
   function acknowledge(id, bytes) {
     const waiting = unacknowledged.get(id);
@@ -54,20 +56,39 @@
     const state = { bytes: 0, due: false };
     unacknowledged.set(id, state);
     const send = (count) => {
+      let settled = false;
+      // Once per call: an answer after the timeout must not start a second chain.
+      const settle = () => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        clearTimeout(timer);
+        if (!state.due) {
+          unacknowledged.delete(id);
+          return;
+        }
+        const next = state.bytes;
+        state.bytes = 0;
+        state.due = false;
+        send(next);
+      };
+      const timer = setTimeout(settle, ACKNOWLEDGE_TIMEOUT_MS);
       tauriInvoke("deck_pty_ack", { id, bytes: count })
         .catch((error) => console.warn("Deck: could not acknowledge terminal output", error))
-        .finally(() => {
-          if (!state.due) {
-            unacknowledged.delete(id);
-            return;
-          }
-          const next = state.bytes;
-          state.bytes = 0;
-          state.due = false;
-          send(next);
-        });
+        .finally(settle);
     };
     send(bytes);
+  }
+
+  // A lone surrogate is a legal JavaScript string that the host cannot read:
+  // the whole call would fail to arrive and leave a gap in the call order. It
+  // becomes U+FFFD, as `node-pty` writes it.
+  function readable(channel, payload) {
+    if (channel !== "write_pty" || typeof payload?.data !== "string") {
+      return payload;
+    }
+    return { ...payload, data: payload.data.toWellFormed() };
   }
 
   // Runs `task` after everything the current promise chain still has to do. A
@@ -123,7 +144,12 @@
       if (!INVOKABLE.has(channel)) {
         return Promise.reject(new Error(`Deck: refused an unknown host channel "${channel}"`));
       }
-      const call = { channel, payload: payload ?? {}, epoch: EPOCH, seq: sequence++ };
+      const call = {
+        channel,
+        payload: readable(channel, payload ?? {}),
+        epoch: EPOCH,
+        seq: sequence++,
+      };
       return tauriInvoke("deck_invoke", call).then(
         (reply) => {
           // `{}` is the host's `undefined`, `{ v }` any value including null.

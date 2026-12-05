@@ -141,31 +141,26 @@ fn parse_payload(payload: &str) -> Option<ShellEvent> {
     (!unquoted.is_empty()).then(|| ShellEvent::CurrentDirectory(unquoted.to_string()))
 }
 
-/// A root that must never reach the filesystem: probing `\\host\share` is a
-/// network call that offers the user's NTLM credentials to that host.
+/// A root that must never reach the filesystem: probing a share is a network
+/// call that offers the user's NTLM credentials to that host. Windows spells a
+/// share too many ways to list (`\\h\s`, `\??\UNC\h\s`, ...), so there only a
+/// drive letter followed by a separator passes.
 pub fn has_rejected_root(candidate: &str) -> bool {
     let bytes = candidate.trim().as_bytes();
-    bytes.len() >= 2 && bytes[..2].iter().all(|b| matches!(b, b'/' | b'\\'))
-}
-
-/// `path.isAbsolute` as Node answers it on this platform.
-fn is_absolute(path: &str) -> bool {
-    let bytes = path.as_bytes();
     if cfg!(windows) {
-        matches!(bytes.first(), Some(b'/' | b'\\'))
-            || (bytes.len() >= 3
-                && bytes[0].is_ascii_alphabetic()
-                && bytes[1] == b':'
-                && matches!(bytes[2], b'/' | b'\\'))
+        !(bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && matches!(bytes[2], b'/' | b'\\'))
     } else {
-        bytes.first() == Some(&b'/')
+        bytes.starts_with(b"//")
     }
 }
 
 /// Whether a candidate is worth a filesystem call at all; no I/O.
 pub fn is_probable_cwd(candidate: &str) -> bool {
     let trimmed = candidate.trim();
-    !has_rejected_root(trimmed) && is_absolute(trimmed)
+    !has_rejected_root(trimmed) && (cfg!(windows) || trimmed.starts_with('/'))
 }
 
 /// How many candidates from one batch get a filesystem call. Terminal output
@@ -466,7 +461,32 @@ mod tests {
         }
         assert!(!is_probable_cwd("relative\\path"));
         assert!(!is_probable_cwd("C:relative"));
-        assert!(is_probable_cwd(r"C:\x"));
+    }
+
+    /// Windows reaches the network through more spellings than two leading
+    /// separators, so only a drive-letter path is probed.
+    #[cfg(windows)]
+    #[test]
+    fn only_a_drive_path_is_probed_on_windows() {
+        for refused in [
+            r"\??\UNC\h\s",
+            r"\??\C:\x",
+            r"\Device\Mup\h\s",
+            r"\x",
+            "/x",
+            r"1:\x",
+        ] {
+            assert!(has_rejected_root(refused), "{refused}");
+            assert!(!is_probable_cwd(refused), "{refused}");
+        }
+        for probed in [r"C:\x", "d:/x", "  C:\\x  "] {
+            assert!(is_probable_cwd(probed), "{probed}");
+        }
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn an_absolute_path_is_probed_elsewhere() {
         assert!(is_probable_cwd("/x"));
     }
 
