@@ -1,0 +1,39 @@
+[package]
+name = "deck-tauri"
+version = "0.0.0"
+description = "Rust host for SpaceVibe Deck: the unchanged renderer under Tauri 2"
+edition = "2021"
+publish = false
+
+# The binary is not called `spacevibe-deck`: that is the process name of the
+# owner's other native builds, and a shared name makes "close what you started"
+# ambiguous.
+[[bin]]
+name = "deck-tauri"
+path = "src/main.rs"
+
+[lib]
+name = "deck_tauri_lib"
+path = "src/lib.rs"
+
+[build-dependencies]
+tauri-build = { version = "2.8", features = [] }
+
+[dependencies]
+# Stable 2.x on purpose; 3.0 is still alpha.
+tauri = { version = "2.13", features = [] }
+# Rust API only: the plugin's own JavaScript commands are never granted to the
+# webview (see capabilities/default.json).
+tauri-plugin-dialog = "2.8"
+tauri-plugin-opener = "2.7"
+serde = { version = "1", features = ["derive"] }
+# `preserve_order`: the Electron stores write keys in insertion order, and a
+# store file should not reshuffle on its first save under this host.
+serde_json = { version = "1", features = ["preserve_order"] }
+arboard = { version = "3.7", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+windows-version = "0.1"
+
+[dev-dependencies]
+tempfile = "3"
