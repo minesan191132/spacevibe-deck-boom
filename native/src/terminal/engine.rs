@@ -11,6 +11,8 @@ use alacritty_terminal::term::cell::{Cell as GridCell, Flags};
 use alacritty_terminal::term::{Config, Term, TermMode, MIN_COLUMNS, MIN_SCREEN_LINES};
 use alacritty_terminal::vte::ansi;
 
+use super::ColorScheme;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Color {
     /// The theme's foreground or background, depending on where it is used.
@@ -94,9 +96,20 @@ pub struct Modes {
     pub alt_screen: bool,
 }
 
+type ColorReply = Arc<dyn Fn(ansi::Rgb) -> String + Send + Sync>;
+
+/// A colour query waiting for its answer: where in `replies` the answer goes,
+/// the colour slot asked about, and how to word the reply.
+struct ColorRequest {
+    at: usize,
+    slot: usize,
+    reply: ColorReply,
+}
+
 #[derive(Default)]
 struct Outbox {
     replies: Vec<u8>,
+    color_requests: Vec<ColorRequest>,
     title: Option<String>,
 }
 
@@ -116,6 +129,14 @@ impl EventListener for Listener {
             Event::PtyWrite(text) => self.outbox().replies.extend_from_slice(text.as_bytes()),
             Event::Title(title) => self.outbox().title = Some(title),
             Event::ResetTitle => self.outbox().title = None,
+            // The listener cannot see the emulator, which knows whether the
+            // program has set the colour itself, so the answer is written
+            // after parsing, in the place the query had.
+            Event::ColorRequest(slot, reply) => {
+                let mut outbox = self.outbox();
+                let at = outbox.replies.len();
+                outbox.color_requests.push(ColorRequest { at, slot, reply });
+            }
             _ => {}
         }
     }
@@ -125,6 +146,7 @@ pub struct Engine {
     term: Term<Listener>,
     parser: ansi::Processor,
     listener: Listener,
+    colors: ColorScheme,
 }
 
 /// The visible size, as the emulator asks for it.
@@ -165,12 +187,30 @@ impl Engine {
             term: Term::new(config, &grid_size(rows, cols), listener.clone()),
             parser: ansi::Processor::new(),
             listener,
+            colors: ColorScheme::default(),
         }
     }
 
     pub fn feed(&mut self, bytes: &[u8]) {
         self.flush_expired_sync();
         self.parser.advance(&mut self.term, bytes);
+        self.answer_color_requests();
+    }
+
+    fn answer_color_requests(&mut self) {
+        let mut outbox = self.listener.outbox();
+        let requests = std::mem::take(&mut outbox.color_requests);
+        // From the last, so that every earlier position stays valid.
+        for request in requests.into_iter().rev() {
+            let set_by_program = self.term.colors()[request.slot];
+            let [r, g, b] = set_by_program
+                .map(|rgb| [rgb.r, rgb.g, rgb.b])
+                .unwrap_or_else(|| self.colors.slot(request.slot));
+            let answer = (request.reply)(ansi::Rgb { r, g, b });
+            outbox
+                .replies
+                .splice(request.at..request.at, answer.into_bytes());
+        }
     }
 
     /// Applies a synchronized update (`ESC[?2026h`) that the program never
@@ -180,6 +220,7 @@ impl Engine {
         let deadline = self.parser.sync_timeout().sync_timeout();
         if deadline.is_some_and(|deadline| deadline <= Instant::now()) {
             self.parser.stop_sync(&mut self.term);
+            self.answer_color_requests();
         }
     }
 
@@ -277,6 +318,28 @@ impl Engine {
 
     pub fn title(&self) -> Option<String> {
         self.listener.outbox().title.clone()
+    }
+
+    /// The colours reported to programs that ask for them (OSC 4, 10, 11, 12).
+    pub fn set_colors(&mut self, colors: ColorScheme) {
+        self.colors = colors;
+    }
+
+    /// When an open synchronized update will be applied even if the program
+    /// never ends it; see [`Engine::flush_expired_sync`].
+    pub fn sync_deadline(&self) -> Option<Instant> {
+        self.parser.sync_timeout().sync_timeout()
+    }
+
+    /// The visible cell the cursor is in, shown or not; `None` when the view
+    /// is scrolled away from it. An input method places its window here.
+    pub fn cursor_position(&self) -> Option<(u16, u16)> {
+        let grid = self.term.grid();
+        let point = grid.cursor.point;
+        let row = point.line.0 + grid.display_offset() as i32;
+        (0..grid.screen_lines() as i32)
+            .contains(&row)
+            .then_some((row as u16, point.column.0 as u16))
     }
 
     fn visible_point(&self, row: u16, col: u16) -> Point {

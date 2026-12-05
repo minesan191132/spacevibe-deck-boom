@@ -1,15 +1,8 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
-use eframe::egui::{self, Event, Key, ViewportCommand};
+use eframe::egui::{self, ViewportCommand};
 use spacevibe_deck::terminal::Session;
-
-fn contents(session: &Session) -> String {
-    let snapshot = session.engine().snapshot();
-    (0..snapshot.lines.len())
-        .map(|row| snapshot.line_text(row))
-        .collect::<Vec<_>>()
-        .join("\n")
-}
+use spacevibe_deck::ui::{self, palette, terminal_view};
 
 #[derive(Default)]
 struct Deck {
@@ -25,6 +18,7 @@ impl Deck {
         let repaint = ctx.clone();
         match Session::spawn(24, 80, move || repaint.request_repaint()) {
             Ok(pane) => {
+                pane.engine().set_colors(palette::SCHEME);
                 self.active = self.panes.len();
                 self.panes.push(pane);
                 self.error = None;
@@ -34,37 +28,15 @@ impl Deck {
     }
 }
 
-fn input_bytes(event: &Event) -> Option<Vec<u8>> {
-    match event {
-        Event::Text(text) | Event::Paste(text) => Some(text.as_bytes().to_vec()),
-        Event::Key {
-            key,
-            pressed: true,
-            modifiers,
-            ..
-        } => {
-            if modifiers.ctrl {
-                let name = key.name().as_bytes();
-                if name.len() == 1 && name[0].is_ascii_alphabetic() {
-                    return Some(vec![name[0].to_ascii_uppercase() - b'A' + 1]);
-                }
-            }
-            let bytes: &[u8] = match key {
-                Key::Enter => b"\r",
-                Key::Backspace => b"\x7f",
-                Key::Tab => b"\t",
-                Key::Escape => b"\x1b",
-                Key::ArrowUp => b"\x1b[A",
-                Key::ArrowDown => b"\x1b[B",
-                Key::ArrowRight => b"\x1b[C",
-                Key::ArrowLeft => b"\x1b[D",
-                Key::Delete => b"\x1b[3~",
-                _ => return None,
-            };
-            Some(bytes.to_vec())
-        }
-        _ => None,
+fn label(index: usize, pane: &Session) -> String {
+    let mut label = format!("Terminal {}", index + 1);
+    if let Some(title) = pane.engine().title().filter(|title| !title.is_empty()) {
+        label = format!("{label}: {title}");
     }
+    if pane.has_exited() {
+        label.push_str(" (exited)");
+    }
+    label
 }
 
 impl eframe::App for Deck {
@@ -75,48 +47,37 @@ impl eframe::App for Deck {
             self.confirm_exit = true;
         }
         egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
-            if ui.button("New terminal").clicked() {
-                self.open(ctx);
-            }
-            if let Some(error) = &self.error {
-                ui.label(error);
-            }
+            ui.horizontal(|ui| {
+                if ui.button("New terminal").clicked() {
+                    self.open(ctx);
+                }
+                if let Some(error) = &self.error {
+                    ui.label(error);
+                }
+            });
         });
         egui::CentralPanel::default().show(ctx, |ui| {
             let count = self.panes.len();
             if count == 0 {
                 return;
             }
+            let keyboard_free = !self.confirm_exit;
             ui.columns(count, |columns| {
                 for (index, (ui, pane)) in columns.iter_mut().zip(&mut self.panes).enumerate() {
                     if ui
-                        .selectable_label(index == self.active, format!("Terminal {}", index + 1))
+                        .selectable_label(index == self.active, label(index, pane))
                         .clicked()
                     {
                         self.active = index;
                     }
-                    let font = egui::FontId::monospace(14.0);
-                    let cell = ui
-                        .painter()
-                        .layout_no_wrap("M".into(), font.clone(), ui.visuals().text_color())
-                        .size();
-                    let (rect, response) =
-                        ui.allocate_exact_size(ui.available_size(), egui::Sense::click());
-                    if response.clicked() {
+                    let focused = keyboard_free && index == self.active;
+                    let response = terminal_view(ui, pane, focused);
+                    if response.clicked {
                         self.active = index;
                     }
-                    let rows = (rect.height() / cell.y).clamp(1., 512.) as u16;
-                    let cols = (rect.width() / cell.x).clamp(1., 1024.) as u16;
-                    if let Err(error) = pane.resize(rows, cols) {
-                        self.error = Some(error.to_string());
+                    if let Some(error) = response.error {
+                        self.error = Some(error);
                     }
-                    ui.painter().with_clip_rect(rect).text(
-                        rect.min,
-                        egui::Align2::LEFT_TOP,
-                        contents(pane),
-                        font,
-                        ui.visuals().text_color(),
-                    );
                 }
             });
         });
@@ -132,25 +93,36 @@ impl eframe::App for Deck {
                         ctx.send_viewport_cmd(ViewportCommand::Close);
                     }
                 });
-        } else if let Some(pane) = self.panes.get(self.active) {
-            // Collected first: sending must not happen under egui's input lock.
-            let input: Vec<Vec<u8>> =
-                ctx.input(|input| input.events.iter().filter_map(input_bytes).collect());
-            for bytes in input {
-                if let Err(error) = pane.send(&bytes) {
-                    self.error = Some(error.to_string());
-                    break;
-                }
-            }
         }
     }
 }
 
+impl Drop for Deck {
+    /// Each session may take seconds to stop its shell, so they stop together.
+    fn drop(&mut self) {
+        let panes = std::mem::take(&mut self.panes);
+        std::thread::scope(|scope| {
+            for pane in panes {
+                scope.spawn(move || drop(pane));
+            }
+        });
+    }
+}
+
 fn main() -> eframe::Result {
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("SpaceVibe Deck")
+            .with_inner_size([1100.0, 700.0]),
+        ..Default::default()
+    };
     eframe::run_native(
         "SpaceVibe Deck",
-        eframe::NativeOptions::default(),
+        options,
         Box::new(|cc| {
+            // The terminal colours are Deck Dark's, so the chrome around them is dark too.
+            cc.egui_ctx.set_theme(egui::Theme::Dark);
+            ui::install_fonts(&cc.egui_ctx);
             let mut deck = Deck::default();
             deck.open(&cc.egui_ctx);
             Ok(Box::new(deck))

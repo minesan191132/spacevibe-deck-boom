@@ -1,6 +1,8 @@
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use spacevibe_deck::terminal::{Cell, Color, Cursor, CursorShape, Engine, Modes, Snapshot};
+use spacevibe_deck::terminal::{
+    Cell, Color, ColorScheme, Cursor, CursorShape, Engine, Modes, Snapshot,
+};
 
 fn engine(rows: u16, cols: u16) -> Engine {
     Engine::new(rows, cols, 10_000)
@@ -244,4 +246,77 @@ fn an_unterminated_synchronized_update_expires() {
     std::thread::sleep(Duration::from_millis(250));
     engine.flush_expired_sync();
     assert_eq!(engine.snapshot().line_text(0).trim_end(), "held");
+}
+
+fn deck_like_colors() -> ColorScheme {
+    ColorScheme {
+        foreground: [0xe7, 0xe7, 0xe7],
+        background: [0x0a, 0x0a, 0x0a],
+        cursor: [0xc0, 0xff, 0xee],
+        ..ColorScheme::default()
+    }
+}
+
+#[test]
+fn a_background_query_is_answered_from_the_colors() {
+    let mut engine = engine(5, 20);
+    engine.set_colors(deck_like_colors());
+    engine.feed(b"\x1b]11;?\x1b\\");
+    assert_eq!(engine.take_replies(), b"\x1b]11;rgb:0a0a/0a0a/0a0a\x1b\\");
+    engine.feed(b"\x1b]10;?\x07\x1b]12;?\x07");
+    assert_eq!(
+        engine.take_replies(),
+        b"\x1b]10;rgb:e7e7/e7e7/e7e7\x07\x1b]12;rgb:c0c0/ffff/eeee\x07"
+    );
+}
+
+#[test]
+fn a_palette_query_reports_the_scheme_or_the_program_override() {
+    let mut engine = engine(5, 20);
+    engine.set_colors(deck_like_colors());
+    engine.feed(b"\x1b]4;196;?\x07");
+    assert_eq!(engine.take_replies(), b"\x1b]4;196;rgb:ffff/0000/0000\x07");
+    engine.feed(b"\x1b]4;196;rgb:12/34/56\x07\x1b]4;196;?\x07");
+    assert_eq!(engine.take_replies(), b"\x1b]4;196;rgb:1212/3434/5656\x07");
+}
+
+#[test]
+fn color_replies_keep_their_place_among_other_replies() {
+    // Programs fence a colour query with a cursor report to learn whether the
+    // terminal answers it.
+    let mut engine = engine(5, 20);
+    engine.set_colors(deck_like_colors());
+    engine.feed(b"\x1b[6n\x1b]11;?\x07\x1b[6n");
+    assert_eq!(
+        engine.take_replies(),
+        b"\x1b[1;1R\x1b]11;rgb:0a0a/0a0a/0a0a\x07\x1b[1;1R"
+    );
+}
+
+#[test]
+fn the_default_colors_follow_xterm() {
+    let colors = ColorScheme::default();
+    assert_eq!(colors.indexed(196), [255, 0, 0]);
+    assert_eq!(colors.indexed(232), [8, 8, 8]);
+    assert_eq!(colors.indexed(21), [0, 0, 255]);
+    assert_eq!(colors.indexed(244), [128, 128, 128]);
+}
+
+#[test]
+fn an_open_synchronized_update_reports_its_deadline() {
+    let mut engine = engine(5, 20);
+    assert_eq!(engine.sync_deadline(), None);
+    engine.feed(b"\x1b[?2026h");
+    let deadline = engine.sync_deadline().expect("an update is open");
+    assert!(deadline > Instant::now());
+    engine.feed(b"\x1b[?2026l");
+    assert_eq!(engine.sync_deadline(), None);
+}
+
+#[test]
+fn the_cursor_position_is_known_while_the_cursor_is_hidden() {
+    let mut engine = engine(5, 20);
+    engine.feed(b"ab\x1b[?25l");
+    assert_eq!(engine.snapshot().cursor, None);
+    assert_eq!(engine.cursor_position(), Some((0, 2)));
 }
