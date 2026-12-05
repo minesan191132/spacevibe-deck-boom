@@ -16,44 +16,92 @@
     {
       "name": "claude",
       "below": [
-        { "pid": 11, "ppid": 10, "created": 200, "executable": "C:\\bin\\claude.exe", "commandLine": "claude" }
+        {
+          "pid": 11,
+          "ppid": 10,
+          "created": 200,
+          "executable": "C:\\bin\\claude.exe",
+          "commandLine": "claude"
+        }
       ],
       "expected": { "processId": 11, "process": "claude.exe", "kind": "agent", "agent": "claude" }
     },
     {
       "name": "claude with an MCP server below it",
       "below": [
-        { "pid": 11, "ppid": 10, "created": 200, "executable": "C:\\bin\\claude.exe", "commandLine": "claude" },
-        { "pid": 12, "ppid": 11, "created": 300, "executable": "C:\\n\\node.exe", "commandLine": "node.exe C:\\n\\mcp-server.js" }
+        {
+          "pid": 11,
+          "ppid": 10,
+          "created": 200,
+          "executable": "C:\\bin\\claude.exe",
+          "commandLine": "claude"
+        },
+        {
+          "pid": 12,
+          "ppid": 11,
+          "created": 300,
+          "executable": "C:\\n\\node.exe",
+          "commandLine": "node.exe C:\\n\\mcp-server.js"
+        }
       ],
       "expected": { "processId": 11, "process": "claude.exe", "kind": "agent", "agent": "claude" }
     },
     {
       "name": "a plain job",
       "below": [
-        { "pid": 11, "ppid": 10, "created": 200, "executable": "C:\\git\\git.exe", "commandLine": "git log" }
+        {
+          "pid": 11,
+          "ppid": 10,
+          "created": 200,
+          "executable": "C:\\git\\git.exe",
+          "commandLine": "git log"
+        }
       ],
       "expected": { "processId": 11, "process": "git.exe", "kind": "busy", "agent": null }
     },
     {
       "name": "the node launcher of codex and its native child",
       "below": [
-        { "pid": 11, "ppid": 10, "created": 200, "executable": "C:\\n\\node.exe", "commandLine": "node.exe C:\\n\\codex.js" },
-        { "pid": 12, "ppid": 11, "created": 300, "executable": "C:\\n\\codex.exe", "commandLine": "C:\\n\\codex.exe" }
+        {
+          "pid": 11,
+          "ppid": 10,
+          "created": 200,
+          "executable": "C:\\n\\node.exe",
+          "commandLine": "node.exe C:\\n\\codex.js"
+        },
+        {
+          "pid": 12,
+          "ppid": 11,
+          "created": 300,
+          "executable": "C:\\n\\codex.exe",
+          "commandLine": "C:\\n\\codex.exe"
+        }
       ],
       "expected": { "processId": 12, "process": "codex.exe", "kind": "agent", "agent": "codex" }
     },
     {
       "name": "gemini run by node",
       "below": [
-        { "pid": 11, "ppid": 10, "created": 200, "executable": "C:\\n\\node.exe", "commandLine": "node.exe C:\\x\\gemini" }
+        {
+          "pid": 11,
+          "ppid": 10,
+          "created": 200,
+          "executable": "C:\\n\\node.exe",
+          "commandLine": "node.exe C:\\x\\gemini"
+        }
       ],
       "expected": { "processId": 11, "process": "node.exe", "kind": "agent", "agent": "gemini" }
     },
     {
       "name": "gemini run by a quoted node path with a space",
       "below": [
-        { "pid": 11, "ppid": 10, "created": 200, "executable": "C:\\Program Files\\nodejs\\node.exe", "commandLine": "\"C:\\Program Files\\nodejs\\node.exe\" C:\\x\\gemini" }
+        {
+          "pid": 11,
+          "ppid": 10,
+          "created": 200,
+          "executable": "C:\\Program Files\\nodejs\\node.exe",
+          "commandLine": "\"C:\\Program Files\\nodejs\\node.exe\" C:\\x\\gemini"
+        }
       ],
       "expected": { "processId": 11, "process": "node.exe", "kind": "busy", "agent": null }
     },
@@ -61,28 +109,52 @@
       "name": "a declared agent",
       "matchers": [{ "binary": "aider", "agent": "Aider" }],
       "below": [
-        { "pid": 11, "ppid": 10, "created": 200, "executable": "C:\\py\\aider.exe", "commandLine": "aider" }
+        {
+          "pid": 11,
+          "ppid": 10,
+          "created": 200,
+          "executable": "C:\\py\\aider.exe",
+          "commandLine": "aider"
+        }
       ],
       "expected": { "processId": 11, "process": "aider.exe", "kind": "agent", "agent": "Aider" }
     },
     {
       "name": "a process named like an inherited property",
       "below": [
-        { "pid": 11, "ppid": 10, "created": 200, "executable": "C:\\bin\\constructor.exe", "commandLine": "constructor" }
+        {
+          "pid": 11,
+          "ppid": 10,
+          "created": 200,
+          "executable": "C:\\bin\\constructor.exe",
+          "commandLine": "constructor"
+        }
       ],
       "expected": { "processId": 11, "process": "constructor.exe", "kind": "busy", "agent": null }
     },
     {
       "name": "a recycled parent pid",
       "below": [
-        { "pid": 11, "ppid": 10, "created": 50, "executable": "C:\\bin\\claude.exe", "commandLine": "claude" }
+        {
+          "pid": 11,
+          "ppid": 10,
+          "created": 50,
+          "executable": "C:\\bin\\claude.exe",
+          "commandLine": "claude"
+        }
       ],
       "expected": { "processId": 10, "process": "pwsh.exe", "kind": "idle-shell", "agent": null }
     },
     {
       "name": "a second PowerShell with no arguments",
       "below": [
-        { "pid": 11, "ppid": 10, "created": 200, "executable": "C:\\Program Files\\PowerShell\\7\\pwsh.exe", "commandLine": "pwsh.exe" }
+        {
+          "pid": 11,
+          "ppid": 10,
+          "created": 200,
+          "executable": "C:\\Program Files\\PowerShell\\7\\pwsh.exe",
+          "commandLine": "pwsh.exe"
+        }
       ],
       "expected": { "processId": 11, "process": "pwsh.exe", "kind": "busy", "agent": null }
     },
@@ -90,7 +162,13 @@
       "name": "the shell is not in the table",
       "shellAbsent": true,
       "below": [
-        { "pid": 11, "ppid": 10, "created": 200, "executable": "C:\\bin\\claude.exe", "commandLine": "claude" }
+        {
+          "pid": 11,
+          "ppid": 10,
+          "created": 200,
+          "executable": "C:\\bin\\claude.exe",
+          "commandLine": "claude"
+        }
       ],
       "expected": { "processId": null, "process": null, "kind": "unknown", "agent": null }
     }
