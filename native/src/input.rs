@@ -146,9 +146,20 @@ fn character(c: char, mods: Mods) -> Option<Vec<u8>> {
     Some(meta(c.encode_utf8(&mut [0; 4]).as_bytes(), mods))
 }
 
+/// What Ctrl turns a character into, as xterm sends it without
+/// modifyOtherKeys. The digits follow the VT220 keyboard: 2 to 8 are the
+/// control codes above the letters, and 1, 9 and 0 send themselves.
 fn control_code(c: char) -> Option<u8> {
     match c {
-        ' ' | 'a'..='z' | 'A'..='Z' | '[' | '\\' | ']' => Some(c as u8 & 0x1f),
+        ' ' | '@' | 'a'..='z' | 'A'..='Z' | '[' | '\\' | ']' | '^' | '_' => Some(c as u8 & 0x1f),
+        '2' => Some(0x00),
+        '3' => Some(0x1b),
+        '4' => Some(0x1c),
+        '5' => Some(0x1d),
+        '6' => Some(0x1e),
+        '7' | '/' => Some(0x1f),
+        '8' | '?' => Some(0x7f),
+        '1' | '9' | '0' => Some(c as u8),
         _ => None,
     }
 }

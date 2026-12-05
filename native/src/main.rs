@@ -62,6 +62,9 @@ impl eframe::App for Deck {
                 return;
             }
             let keyboard_free = !self.confirm_exit;
+            if !keyboard_free {
+                ui::release_keyboard(ctx);
+            }
             ui.columns(count, |columns| {
                 for (index, (ui, pane)) in columns.iter_mut().zip(&mut self.panes).enumerate() {
                     if ui
@@ -122,6 +125,10 @@ fn main() -> eframe::Result {
         Box::new(|cc| {
             // The terminal colours are Deck Dark's, so the chrome around them is dark too.
             cc.egui_ctx.set_theme(egui::Theme::Dark);
+            // Ctrl+Minus is Ctrl+_ to a program (undo in Claude Code), so egui
+            // must not take it, or Ctrl+Plus, for zooming.
+            cc.egui_ctx
+                .options_mut(|options| options.zoom_with_keyboard = false);
             ui::install_fonts(&cc.egui_ctx);
             let mut deck = Deck::default();
             deck.open(&cc.egui_ctx);

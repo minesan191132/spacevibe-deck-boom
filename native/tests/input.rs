@@ -175,8 +175,33 @@ fn control_space_and_punctuation() {
     sends(Key::Char('['), CTRL, "\x1b");
     sends(Key::Char('\\'), CTRL, "\x1c");
     sends(Key::Char(']'), CTRL, "\x1d");
-    sends_nothing(Key::Char('1'), CTRL);
+    sends(Key::Char('@'), CTRL, "\0");
+    sends(Key::Char('^'), CTRL, "\x1e");
+    sends(Key::Char('_'), CTRL, "\x1f");
+    sends(Key::Char('/'), CTRL, "\x1f");
+    sends(Key::Char('?'), CTRL, "\x7f");
+    sends(Key::Char('_'), CTRL_ALT, "\x1b\x1f");
     sends_nothing(Key::Char('é'), CTRL);
+}
+
+#[test]
+fn control_digits_follow_xterm() {
+    let codes = [
+        ('2', "\0"),
+        ('3', "\x1b"),
+        ('4', "\x1c"),
+        ('5', "\x1d"),
+        ('6', "\x1e"),
+        ('7', "\x1f"),
+        ('8', "\x7f"),
+        // xterm has no control code for these and sends the digit.
+        ('1', "1"),
+        ('9', "9"),
+        ('0', "0"),
+    ];
+    for (digit, expected) in codes {
+        sends(Key::Char(digit), CTRL, expected);
+    }
 }
 
 #[test]

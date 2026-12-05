@@ -28,7 +28,7 @@ Gates: `cargo fmt --check`, `cargo test`, `cargo clippy --all-targets -- -D warn
   device queries, and colour queries (OSC 4, 10, 11, 12) from the Deck Dark palette.
 - **Drawing.**
   - Per-cell backgrounds and glyphs on a fixed grid. A wide character spans two cells.
-  - Underline, strikeout, inverse, dim, and a faked bold.
+  - Underline, strikeout, inverse, dim, italic (slanted by the layout), and a faked bold.
   - A block cursor, hollow when the pane is unfocused. Underline and beam cursors are drawn
     too.
 - **Colours.** Deck Dark, the default theme in `src/settings/built-in-themes.ts`. Colours 16
@@ -39,14 +39,22 @@ Gates: `cargo fmt --check`, `cargo test`, `cargo clippy --all-targets -- -D warn
 - **Keyboard.**
   - xterm encodings for keys, including application cursor mode.
   - Bracketed paste. A pasted end marker is removed.
-  - Ctrl+C copies when text is selected, and otherwise sends `^C`.
+  - Ctrl+C copies when text is selected and clears the selection, so the next Ctrl+C
+    interrupts. Without a selection it sends `^C`.
+  - Ctrl+Shift+C only copies: it never sends `^C` and keeps the selection.
   - Ctrl+V pastes. Ctrl+X sends `^X`.
+  - Shift+Enter sends `ESC CR`, a newline in Claude Code and other agent prompts, as in the
+    Electron app.
+  - Ctrl with `@`, `^`, `_`, `/`, `?` or a digit sends xterm's code. Ctrl+Minus counts as
+    Ctrl+_, which is how egui delivers Ctrl+_ on a US layout.
   - AltGr characters arrive as text only, with no control code.
 - **Input methods.**
   - The input method is enabled for the focused pane, and its window is placed at the
     terminal cursor, even when the program has hidden that cursor.
   - The composing text is drawn inline at the cursor. Only the committed text is sent.
   - Keys pressed during a composition are not sent to the shell.
+  - The window has one composition. If the focus moves to another pane in the middle of one,
+    the commit goes to the pane focused when it arrives.
   - Unikey and EVKey, which send a Backspace and then the composed character, are handled as
     ordinary input.
 - **Mouse.**
@@ -59,24 +67,31 @@ Gates: `cargo fmt --check`, `cargo test`, `cargo clippy --all-targets -- -D warn
 ## Known gaps
 
 - No mouse reporting to programs: mouse modes 1000, 1002, 1006 and the rest.
-- No real bold or italic faces. Bold is drawn twice, one pixel apart; italic is drawn upright.
+- No real bold or italic faces. Bold is drawn twice, one pixel apart; italic is slanted
+  regular.
 - Nerd Font icons and Powerline symbols show as boxes. Only the fonts listed above are loaded.
 - Colours a program sets with OSC 4, 10 or 11 are reported back when queried, but not drawn.
 - No cell-size query (CSI 14t), no hyperlinks, no blinking.
 - egui turns some keys into clipboard events on Windows:
   - Shift+Delete arrives as Cut and sends `^X`.
-  - Ctrl+Insert arrives as Copy.
+  - Ctrl+Insert arrives as Copy, the same event as Ctrl+C. With a selection it copies and
+    clears it; without one it sends `^C`.
   - Shift+Insert arrives as Paste.
   - Ctrl+V with an empty clipboard sends nothing. A terminal would send `^V`.
 - AltGr typed as left Ctrl+Alt sends a control code instead of the character (German
   Ctrl+Alt+Q sends `ESC ^Q`, not `@`). Winit only removes Ctrl and Alt while the right Alt key is
   held, and egui-winit drops the text of any key pressed with Ctrl. The right Alt key works.
 - Copy, Cut and Paste are handled during an input-method composition too; other keys are not.
-- Ctrl+Plus, Ctrl+Minus and Ctrl+0 zoom the whole UI instead of reaching the program.
-- Ctrl with a digit, `/`, `_`, `@`, `^` or `?` sends nothing.
+- The UI cannot be zoomed from the keyboard: egui's Ctrl+Plus and Ctrl+Minus zoom is off so that
+  those keys reach the program.
 - A preedit is drawn as one run of text. It is not split onto grid cells.
 - Each cell's glyph is laid out separately every frame. A very large pane may need run-based
   layout.
+- No search in the scrollback.
+- No font settings: the face and the 14-point size are fixed.
+- An input method that delivers text as a bare `WM_CHAR`, with no key-down message before it,
+  loses that text: winit 0.30 drops such a message as "probably IME". Composition results
+  arrive as commits and are not affected. Unikey and EVKey send a key-down first.
 - Panes cannot be closed one at a time, and nothing is saved between runs.
 
 ## Manual checks not yet done
@@ -90,6 +105,8 @@ the release build before S2:
   - Backspace and Enter during the composition are not sent to the shell.
 - [ ] The same with Unikey or EVKey, in Telex and VNI.
 - [ ] The same inside a full-screen program that hides the cursor, such as Claude Code.
+- [ ] In Claude Code: Shift+Enter adds a line, Ctrl+_ undoes, Ctrl+C after a copy interrupts.
+- [ ] Italic text (`printf '\e[3mitalic\e[0m'`) stays inside its cells.
 - [ ] AltGr characters on a layout that has AltGr, such as German `@` and `€`.
 - [ ] Copy and paste:
   - Ctrl+C with a selection copies it, and without one it interrupts `ping -t localhost`.

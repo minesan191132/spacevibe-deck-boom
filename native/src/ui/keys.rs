@@ -19,6 +19,7 @@ pub enum Action {
     Send(Vec<u8>),
     /// Put the selection on the clipboard.
     Copy,
+    ClearSelection,
 }
 
 /// The state that outlives one frame: an input method's composition.
@@ -34,12 +35,28 @@ impl Keyboard {
         events: &[Event],
         modes: &Modes,
         has_selection: bool,
+        held: egui::Modifiers,
     ) -> Vec<Action> {
         let mut actions = Actions::default();
+        let mut has_selection = has_selection;
         let mut index = 0;
         while index < events.len() {
             match &events[index] {
-                Event::Copy if has_selection => actions.copy(),
+                // Ctrl+Shift+C is the plain copy: it never interrupts and
+                // keeps the highlight. `Copy` carries no modifiers, so the
+                // ones held in this frame decide.
+                Event::Copy if held.shift => {
+                    if has_selection {
+                        actions.push(Action::Copy);
+                    }
+                }
+                // Ctrl+C copies a selection and drops it, so the next press
+                // interrupts.
+                Event::Copy if has_selection => {
+                    actions.push(Action::Copy);
+                    actions.push(Action::ClearSelection);
+                    has_selection = false;
+                }
                 Event::Copy => actions.send(&[0x03]),
                 Event::Cut => actions.send(&[0x18]),
                 Event::Paste(text) => actions.send(&encode_paste(text, modes.bracketed_paste)),
@@ -83,7 +100,7 @@ impl Keyboard {
 
 /// [`Keyboard::translate`] for events that hold a whole composition.
 pub fn translate(events: &[Event], modes: &Modes, has_selection: bool) -> Vec<Action> {
-    Keyboard::default().translate(events, modes, has_selection)
+    Keyboard::default().translate(events, modes, has_selection, egui::Modifiers::NONE)
 }
 
 #[derive(Default)]
@@ -100,10 +117,15 @@ impl Actions {
         }
     }
 
-    fn copy(&mut self) {
-        self.0.push(Action::Copy);
+    fn push(&mut self, action: Action) {
+        self.0.push(action);
     }
 }
+
+/// Shift+Enter alone sends ESC CR, which agent CLIs such as Claude Code read
+/// as a newline in their prompt, as the Electron app does
+/// (`src/terminal/shift-enter.ts`). xterm itself drops the Shift.
+const SHIFT_ENTER: &[u8] = b"\x1b\r";
 
 /// Sends what a key press means. Returns how many of the `following` events
 /// it used up.
@@ -114,11 +136,23 @@ fn key_press(
     modes: &Modes,
     actions: &mut Actions,
 ) -> Option<usize> {
-    let key = terminal_key(key)?;
     let mods = Mods {
         ctrl: modifiers.ctrl,
         alt: modifiers.alt,
         shift: modifiers.shift,
+    };
+    let key = match terminal_key(key)? {
+        Key::Enter
+            if modifiers.shift
+                && !(modifiers.ctrl || modifiers.alt || modifiers.command || modifiers.mac_cmd) =>
+        {
+            actions.send(SHIFT_ENTER);
+            return None;
+        }
+        // Ctrl+_ arrives as the Minus key on US layouts: egui has no key for
+        // the underscore and falls back to the physical one.
+        Key::Char('-') if mods.ctrl => Key::Char('_'),
+        key => key,
     };
     if mods.alt && matches!(key, Key::Char(_) | Key::Space) {
         if let Some((used, text)) = typed_text(following) {

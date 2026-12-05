@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use eframe::egui::{Context, FontData, FontDefinitions, FontFamily};
 
-pub use view::{terminal_view, ViewResponse};
+pub use view::{release_keyboard, terminal_view, ViewResponse};
 
 /// Puts a system monospace font first in the monospace family, ahead of
 /// egui's own, and a CJK font last for what neither covers. Both Windows

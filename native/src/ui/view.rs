@@ -4,9 +4,11 @@
 use std::sync::Arc;
 use std::time::Instant;
 
+use eframe::egui::epaint::text::Fonts;
+use eframe::egui::text::{LayoutJob, TextFormat};
 use eframe::egui::{
-    self, pos2, vec2, Color32, Event, EventFilter, FontId, Galley, Painter, Pos2, Rect, Sense,
-    Stroke, StrokeKind, Ui,
+    self, pos2, vec2, Color32, Context, Event, EventFilter, FontId, Galley, Id, Painter,
+    PointerButton, Pos2, Rect, Sense, Stroke, StrokeKind, Ui,
 };
 
 use super::keys::{Action, Keyboard};
@@ -26,12 +28,24 @@ pub struct ViewResponse {
     pub error: Option<String>,
 }
 
-/// What the view remembers between frames.
+/// What a pane remembers between frames.
 #[derive(Clone, Default)]
 struct ViewState {
-    keyboard: Keyboard,
     /// Wheel movement not yet worth a whole line.
     wheel: f32,
+}
+
+/// The window has one input method, so it has one composition, whichever
+/// pane is focused: a pane switch in the middle of one keeps swallowing its
+/// keys, and the commit lands in the pane focused when it arrives.
+fn keyboard_id() -> Id {
+    Id::new("deck-terminal-keyboard")
+}
+
+/// Forgets a composition while no pane has the keyboard (the input method is
+/// off then, and its closing events reach no pane).
+pub fn release_keyboard(ctx: &Context) {
+    ctx.data_mut(|data| data.remove::<Keyboard>(keyboard_id()));
 }
 
 /// Paints `session` in all the space `ui` has left. A `focused` pane takes the
@@ -50,6 +64,7 @@ pub fn terminal_view(ui: &mut Ui, session: &mut Session, focused: bool) -> ViewR
     }
 
     let mut state: ViewState = ui.data_mut(|data| data.get_temp(id)).unwrap_or_default();
+    let mut preedit = String::new();
 
     if focused {
         // Without the filter, Tab and the arrows would move egui's focus, and
@@ -66,12 +81,14 @@ pub fn terminal_view(ui: &mut Ui, session: &mut Session, focused: bool) -> ViewR
                 },
             )
         });
-        if let Err(failure) = handle_keyboard(ui, session, &mut state.keyboard) {
+        let mut keyboard: Keyboard = ui
+            .data_mut(|data| data.get_temp(keyboard_id()))
+            .unwrap_or_default();
+        if let Err(failure) = handle_keyboard(ui, session, &mut keyboard) {
             error = Some(failure);
         }
-    } else {
-        // The events that end a composition go to the focused pane only.
-        state.keyboard = Keyboard::default();
+        preedit = keyboard.preedit().to_owned();
+        ui.data_mut(|data| data.insert_temp(keyboard_id(), keyboard));
     }
     if let Err(failure) = handle_mouse(ui, session, &response, rect, cell, &mut state.wheel) {
         error = Some(failure);
@@ -108,9 +125,8 @@ pub fn terminal_view(ui: &mut Ui, session: &mut Session, focused: bool) -> ViewR
                 cursor_rect: caret,
             })
         });
-        let preedit = state.keyboard.preedit();
         if !preedit.is_empty() {
-            paint_preedit(ui, &painter, &font, caret.min, preedit);
+            paint_preedit(ui, &painter, &font, caret.min, &preedit);
         }
     }
 
@@ -123,7 +139,8 @@ pub fn terminal_view(ui: &mut Ui, session: &mut Session, focused: bool) -> ViewR
 
     ui.data_mut(|data| data.insert_temp(id, state));
     ViewResponse {
-        clicked: response.clicked() || response.drag_started(),
+        clicked: response.clicked_by(PointerButton::Primary)
+            || response.drag_started_by(PointerButton::Primary),
         error,
     }
 }
@@ -148,7 +165,8 @@ fn handle_keyboard(ui: &Ui, session: &mut Session, keyboard: &mut Keyboard) -> R
         let selection = wants_copy.then(|| engine.selection_text()).flatten();
         (engine.modes(), selection)
     };
-    let actions = keyboard.translate(&events, &modes, selection.is_some());
+    let held = ui.input(|input| input.modifiers);
+    let actions = keyboard.translate(&events, &modes, selection.is_some(), held);
 
     let mut bytes = Vec::new();
     for action in actions {
@@ -159,6 +177,7 @@ fn handle_keyboard(ui: &Ui, session: &mut Session, keyboard: &mut Keyboard) -> R
                     ui.ctx().copy_text(text);
                 }
             }
+            Action::ClearSelection => session.engine().clear_selection(),
         }
     }
     if bytes.is_empty() {
@@ -196,7 +215,9 @@ fn handle_mouse(
             session.engine().update_selection(row, col);
         }
     }
-    if response.clicked() {
+    // Only a real click: egui also reports Enter and Space on a focused
+    // widget as clicks.
+    if response.clicked_by(PointerButton::Primary) {
         session.engine().clear_selection();
     }
 
@@ -317,10 +338,10 @@ fn paint_cells(
             let line_at = |y: f32| {
                 painter.hline(rect.x_range(), y, Stroke::new(grid.pixel, look.fg));
             };
-            if cell.attrs.underline {
+            if cell.attrs.underline && !cell.attrs.hidden {
                 line_at(rect.bottom() - grid.pixel * 1.5);
             }
-            if cell.attrs.strikeout {
+            if cell.attrs.strikeout && !cell.attrs.hidden {
                 line_at(rect.center().y);
             }
         }
@@ -389,12 +410,12 @@ fn paint_glyphs(
             }
             galleys.push((
                 origin,
-                fonts.layout_no_wrap(text, font.clone(), color),
+                layout(fonts, text, font, color, cell.attrs.italic),
                 color,
                 cell.attrs.bold,
             ));
             for mark in separate {
-                let galley = fonts.layout_no_wrap(mark.into(), font.clone(), color);
+                let galley = layout(fonts, mark.into(), font, color, cell.attrs.italic);
                 galleys.push((origin, galley, color, cell.attrs.bold));
             }
         }
@@ -407,6 +428,21 @@ fn paint_glyphs(
         }
         painter.galley(origin, galley, color);
     }
+}
+
+/// One cell's text. epaint slants italic glyphs itself; the galley still
+/// starts at the cell origin, so the grid stays aligned.
+fn layout(fonts: &Fonts, text: String, font: &FontId, color: Color32, italic: bool) -> Arc<Galley> {
+    if !italic {
+        return fonts.layout_no_wrap(text, font.clone(), color);
+    }
+    let format = TextFormat {
+        font_id: font.clone(),
+        color,
+        italics: true,
+        ..TextFormat::default()
+    };
+    fonts.layout_job(LayoutJob::single_section(text, format))
 }
 
 /// The text an input method is composing, drawn over the cells from the

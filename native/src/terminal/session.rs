@@ -49,6 +49,8 @@ pub struct Session {
     #[cfg(unix)]
     shell_pid: Option<u32>,
     size: (u16, u16),
+    /// The last size the PTY refused, not retried until another is asked for.
+    refused_size: Option<(u16, u16)>,
     exited: Arc<AtomicBool>,
     closing: Arc<AtomicBool>,
     reaped: mpsc::Receiver<()>,
@@ -175,6 +177,7 @@ impl Session {
             #[cfg(unix)]
             shell_pid,
             size,
+            refused_size: None,
             exited,
             closing,
             reaped,
@@ -192,18 +195,20 @@ impl Session {
 
     /// Resizes the screen and the PTY. Cheap when the size has not changed.
     pub fn resize(&mut self, rows: u16, cols: u16) -> Result<()> {
-        let size = clamp_size(rows, cols);
-        if size == self.size {
-            return Ok(());
-        }
-        // The engine lock is released before the PTY call: the reader needs it
+        let master = self.master.as_deref();
+        let engine = &self.engine;
+        // The engine lock is not held across the PTY call: the reader needs it
         // to keep draining output.
-        lock(&self.engine).resize(size.0, size.1);
-        if let Some(master) = &self.master {
-            master.resize(pty_size(size))?;
-        }
-        self.size = size;
-        Ok(())
+        apply_resize(
+            clamp_size(rows, cols),
+            &mut self.size,
+            &mut self.refused_size,
+            |size| match master {
+                Some(master) => master.resize(pty_size(size)),
+                None => Ok(()),
+            },
+            |size| lock(engine).resize(size.0, size.1),
+        )
     }
 
     /// The screen. Output stalls while the guard is held, so keep it briefly.
@@ -317,6 +322,102 @@ fn find_powershell(
             .map(|directory| directory.join(name))
             .find(|path| path.is_absolute() && is_file(path))
     })
+}
+
+type Size = (u16, u16);
+
+/// Resizes the PTY, then the engine only if the PTY took the size, so the two
+/// never disagree. A size the PTY refused is reported once and not tried
+/// again until a different size is asked for, since the view asks every frame.
+fn apply_resize(
+    size: Size,
+    current: &mut Size,
+    refused: &mut Option<Size>,
+    pty: impl FnOnce(Size) -> Result<()>,
+    engine: impl FnOnce(Size),
+) -> Result<()> {
+    if size == *current || *refused == Some(size) {
+        return Ok(());
+    }
+    if let Err(error) = pty(size) {
+        *refused = Some(size);
+        return Err(error);
+    }
+    engine(size);
+    *current = size;
+    *refused = None;
+    Ok(())
+}
+
+#[cfg(test)]
+mod resize_tests {
+    use std::cell::RefCell;
+
+    use anyhow::anyhow;
+
+    use super::{apply_resize, Size};
+
+    struct Pane {
+        current: Size,
+        refused: Option<Size>,
+        pty_calls: RefCell<Vec<Size>>,
+        engine: RefCell<Size>,
+    }
+
+    impl Pane {
+        fn new() -> Pane {
+            Pane {
+                current: (24, 80),
+                refused: None,
+                pty_calls: RefCell::new(Vec::new()),
+                engine: RefCell::new((24, 80)),
+            }
+        }
+
+        fn resize(&mut self, size: Size, pty_accepts: bool) -> bool {
+            let pty_calls = &self.pty_calls;
+            let engine = &self.engine;
+            apply_resize(
+                size,
+                &mut self.current,
+                &mut self.refused,
+                |size| {
+                    pty_calls.borrow_mut().push(size);
+                    if pty_accepts {
+                        Ok(())
+                    } else {
+                        Err(anyhow!("refused"))
+                    }
+                },
+                |size| *engine.borrow_mut() = size,
+            )
+            .is_ok()
+        }
+    }
+
+    #[test]
+    fn an_accepted_size_reaches_the_engine_once() {
+        let mut pane = Pane::new();
+        assert!(pane.resize((30, 100), true));
+        assert!(pane.resize((30, 100), true));
+        assert_eq!(*pane.pty_calls.borrow(), [(30, 100)]);
+        assert_eq!(*pane.engine.borrow(), (30, 100));
+    }
+
+    #[test]
+    fn a_refused_size_leaves_the_engine_alone_and_is_not_retried() {
+        let mut pane = Pane::new();
+        assert!(!pane.resize((30, 100), false));
+        assert_eq!(*pane.engine.borrow(), (24, 80));
+        // The next frames ask for the same size: no new attempt, no new error.
+        assert!(pane.resize((30, 100), false));
+        assert_eq!(pane.pty_calls.borrow().len(), 1);
+        // Another size is tried again, and success clears the refusal.
+        assert!(pane.resize((31, 100), true));
+        assert_eq!(*pane.engine.borrow(), (31, 100));
+        assert!(pane.resize((30, 100), true));
+        assert_eq!(*pane.engine.borrow(), (30, 100));
+    }
 }
 
 /// Asks the shell to die, forces it if it is not reaped within `grace`, then

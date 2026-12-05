@@ -54,11 +54,33 @@ fn plain(events: &[Event]) -> Vec<Action> {
 }
 
 #[test]
-fn copy_with_a_selection_copies_it() {
+fn copy_with_a_selection_copies_and_clears_it() {
+    // Cleared, so that the next Ctrl+C interrupts.
     assert_eq!(
         translate(&[Event::Copy], &Modes::default(), true),
+        [Action::Copy, Action::ClearSelection]
+    );
+    assert_eq!(
+        translate(&[Event::Copy, Event::Copy], &Modes::default(), true),
+        [Action::Copy, Action::ClearSelection, Action::Send(vec![3])]
+    );
+}
+
+#[test]
+fn copy_with_shift_only_copies() {
+    let held = Modifiers {
+        ctrl: true,
+        command: true,
+        shift: true,
+        ..Modifiers::NONE
+    };
+    let modes = Modes::default();
+    let mut keyboard = Keyboard::default();
+    assert_eq!(
+        keyboard.translate(&[Event::Copy], &modes, true, held),
         [Action::Copy]
     );
+    assert_eq!(keyboard.translate(&[Event::Copy], &modes, false, held), []);
 }
 
 #[test]
@@ -93,8 +115,17 @@ fn paste_is_encoded_for_the_paste_mode() {
 }
 
 #[test]
+fn altgr_text_arrives_as_a_plain_key_and_its_text() {
+    // What egui-winit delivers for AltGr on a layout winit knows has it: the
+    // modifiers are cleared and the logical key falls back to the physical one.
+    assert_eq!(plain(&[press(Key::Q, NONE), text("@")]), send("@"));
+}
+
+#[test]
 fn a_ctrl_alt_chord_that_types_text_sends_only_the_text() {
-    // AltGr on Windows arrives as Ctrl+Alt.
+    // Defensive: egui-winit drops Text while Ctrl is down, so today it never
+    // delivers this sequence; an integration that did must not get a control
+    // code as well.
     let events = [
         press(Key::Q, ctrl_alt()),
         text("@"),
@@ -157,6 +188,31 @@ fn special_keys_follow_the_cursor_mode() {
 }
 
 #[test]
+fn shift_enter_sends_escape_return_for_a_newline_in_agent_prompts() {
+    assert_eq!(plain(&[press(Key::Enter, SHIFT)]), send(b"\x1b\r"));
+    let ctrl_shift = Modifiers {
+        shift: true,
+        ..CTRL
+    };
+    assert_eq!(plain(&[press(Key::Enter, ctrl_shift)]), send(b"\r"));
+    let composing = [ime(ImeEvent::Preedit("a".into())), press(Key::Enter, SHIFT)];
+    assert_eq!(plain(&composing), []);
+}
+
+#[test]
+fn ctrl_underscore_and_ctrl_caret_reach_the_program() {
+    // US layout: Ctrl+Shift+- and Ctrl+Shift+6 arrive as the unshifted keys.
+    let ctrl_shift = Modifiers {
+        shift: true,
+        ..CTRL
+    };
+    assert_eq!(plain(&[press(Key::Minus, ctrl_shift)]), send([0x1f]));
+    assert_eq!(plain(&[press(Key::Minus, CTRL)]), send([0x1f]));
+    assert_eq!(plain(&[press(Key::Num6, ctrl_shift)]), send([0x1e]));
+    assert_eq!(plain(&[press(Key::Num2, CTRL)]), send([0]));
+}
+
+#[test]
 fn released_keys_send_nothing() {
     assert_eq!(plain(&[release(Key::Enter, NONE)]), []);
 }
@@ -213,18 +269,18 @@ fn composition_spans_frames() {
     let modes = Modes::default();
     let mut keyboard = Keyboard::default();
     let first = [ime(ImeEvent::Enabled), ime(ImeEvent::Preedit("a".into()))];
-    assert_eq!(keyboard.translate(&first, &modes, false), []);
+    assert_eq!(keyboard.translate(&first, &modes, false, NONE), []);
     assert_eq!(keyboard.preedit(), "a");
     // The key that edits the preedit comes a frame before the IME's answer.
     assert_eq!(
-        keyboard.translate(&[press(Key::Backspace, NONE)], &modes, false),
+        keyboard.translate(&[press(Key::Backspace, NONE)], &modes, false, NONE),
         []
     );
     let ended = [ime(ImeEvent::Disabled)];
-    assert_eq!(keyboard.translate(&ended, &modes, false), []);
+    assert_eq!(keyboard.translate(&ended, &modes, false, NONE), []);
     assert_eq!(keyboard.preedit(), "");
     assert_eq!(
-        keyboard.translate(&[press(Key::Backspace, NONE)], &modes, false),
+        keyboard.translate(&[press(Key::Backspace, NONE)], &modes, false, NONE),
         send([0x7f])
     );
 }
@@ -237,11 +293,31 @@ fn losing_the_window_ends_a_composition() {
         ime(ImeEvent::Preedit("ơ".into())),
         Event::WindowFocused(false),
     ];
-    assert_eq!(keyboard.translate(&events, &modes, false), []);
+    assert_eq!(keyboard.translate(&events, &modes, false, NONE), []);
     assert_eq!(keyboard.preedit(), "");
     assert_eq!(
-        keyboard.translate(&[press(Key::Enter, NONE)], &modes, false),
+        keyboard.translate(&[press(Key::Enter, NONE)], &modes, false, NONE),
         send("\r")
+    );
+}
+
+#[test]
+fn a_composition_moves_with_the_focus_between_panes() {
+    // One keyboard serves the window: a pane switch in the middle of a
+    // composition keeps swallowing its keys, and the commit lands in the pane
+    // focused when it arrives.
+    let modes = Modes::default();
+    let mut keyboard = Keyboard::default();
+    let in_first_pane = [ime(ImeEvent::Preedit("đ".into()))];
+    assert_eq!(keyboard.translate(&in_first_pane, &modes, false, NONE), []);
+    let in_second_pane = [
+        press(Key::Backspace, NONE),
+        ime(ImeEvent::Disabled),
+        ime(ImeEvent::Commit("đ".into())),
+    ];
+    assert_eq!(
+        keyboard.translate(&in_second_pane, &modes, false, NONE),
+        send("đ")
     );
 }
 
